@@ -29,6 +29,7 @@
 //     POST {type:'admin_auto_specs', key, id}               → AI: looks up the model, fills in specs & dimensions
 //     POST {type:'admin_photo_files', key, urls}            → photos as files (staff "Save all photos")
 //     POST {type:'admin_feed', key}                         → rebuilds the product feed now, returns its links
+//     POST {type:'admin_check_listings', key}               → checks if marketplace posts are still up, now
 //     GET  ?action=feed                                     → product feed (Google Merchant Center / Meta), tab-separated
 //     POST {type:'admin_briefing', key}                     → emails today's briefing now
 //     POST {type:'admin_followups', key}                    → AI: drafts customer follow-ups now
@@ -242,6 +243,7 @@ function doPost(e) {
     if (type === 'admin_import_image') return jsonResponse(importImageFromUrl(data.url, data.name));
     if (type === 'admin_photo_files')  return jsonResponse(photoFiles(data));
     if (type === 'admin_feed')         return jsonResponse(Object.assign({ success: true }, refreshProductFeed()));
+    if (type === 'admin_check_listings') return jsonResponse(Object.assign({ success: true }, checkListings({ force: true, budgetMs: 75 * 1000 })));
     if (type === 'admin_briefing')     { sendDailyBriefing(); return jsonResponse({ success: true }); }
     if (type === 'admin_followups')    return jsonResponse(generateFollowups());
     if (type === 'admin_ai_email')     return jsonResponse(aiEmailReply(data));
@@ -705,6 +707,7 @@ function upsertRecords(name, incoming, source, opts) {
         conflicts.push({ id: rec.id, name: cur.name, stock: Number(cur.stock) || 0 });
         delete rec.stock;
       }
+      if (cur && rec.listings !== undefined) rec.listings = mergeListings(cur.listings, rec.listings);
       rec.updatedAt = new Date().toISOString();
       const before = cur ? Number(cur.stock) || 0 : null;
       if (rec.stock !== undefined && before !== null && before !== (Number(rec.stock) || 0)) {
@@ -1530,8 +1533,19 @@ function buildBriefing() {
   const emails = readCollection('emails').filter(m => m.isCustomer && now - new Date(m.timestamp).getTime() < DAY);
   const chats = readCollection('chats').filter(c => now - new Date(c.lastAt || c.timestamp).getTime() < DAY);
 
+  // Marketplace posts: sold but still up, and in-stock posts that went down in the last 3 days
+  const stillPosted = soldButPosted(inventory);
+  const wentDown = [];
+  inventory.filter(p => (Number(p.stock) || 0) > 0 && !p.draft).forEach(p => {
+    const l = listingsOf(p);
+    Object.keys(MARKETPLACES).forEach(k => {
+      const e = l[k];
+      if (e && e.removedBy === 'auto-check' && now - new Date(e.removedAt).getTime() < 3 * DAY) wentDown.push({ p: p, k: k, site: listingSite(k, e), why: e.removedWhy || 'down' });
+    });
+  });
+
   return { today, newOrders, newRepairs, newViews, staleOrders, unscheduled, openViews, todays, safety, stale, rev,
-           followups, emails, chats, inStock: inventory.filter(p => (p.stock || 0) > 0).length };
+           followups, emails, chats, stillPosted, wentDown, inStock: inventory.filter(p => (p.stock || 0) > 0).length };
 }
 
 function briefingPriorities(b) {
@@ -1545,6 +1559,7 @@ function briefingPriorities(b) {
     safetyRepairs: b.safety.map(r => `${r.ticketId} ${r.applianceType}`),
     todaysSchedule: b.todays.map(r => `${Utilities.formatDate(new Date(r.scheduledFor), 'America/Los_Angeles', 'h:mm a')} ${r.applianceType} — ${r.address}`),
     itemsListedOver30Days: b.stale.map(x => `${x.p.name} $${x.p.price}, ${x.days} days`),
+    soldItemsStillPostedOnline: b.stillPosted.map(x => `${x.p.name} on ${x.site}`),
     followUpMessagesReadyToSend: b.followups.length,
     customerEmailsLast24h: b.emails.map(m => `${m.kind}: ${m.summary}${m.needsOwner ? ' (owner must: ' + m.needsOwner + ')' : ''}`)
   };
@@ -1584,6 +1599,10 @@ function sendDailyBriefing() {
       ...b.unscheduled.map(r => `Repair <b>${htmlEsc(r.ticketId)}</b> — ${htmlEsc(r.firstName)}'s ${htmlEsc(r.applianceType)} isn't scheduled yet · <a href="tel:${htmlEsc(r.phone)}">${htmlEsc(r.phone)}</a>`),
       ...(b.openViews.length ? [`${b.openViews.length} viewing request${b.openViews.length > 1 ? 's' : ''} to follow up`] : [])
     ], 'All caught up. 👍')}
+    ${b.stillPosted.length ? sec('🔗 Sold but still posted online — take these down', groupPosts(b.stillPosted).map(g => `${htmlEsc(g.p.name)} — ${g.posts.map(x => `<a href="${htmlEsc(x.url)}">${htmlEsc(x.site)}</a>`).join(', ')}`)
+      .concat([`<a href="${admin}#listings/${b.stillPosted[0].k}/takedown">Open Take down</a> to copy the take-down steps for Claude, or mark them sold yourself.`]), '') : ''}
+    ${b.wentDown.length ? sec('♻️ Posts that went down — repost?', b.wentDown.map(x => `${htmlEsc(x.p.name)} — ${htmlEsc(x.site)} (${htmlEsc(x.why)})`)
+      .concat([`They're back under <a href="${admin}#listings/${b.wentDown[0].k}/topost">To post</a>.`]), '') : ''}
     ${sec('🆕 New in the last 24 hours', [
       ...b.newOrders.map(s => `Order ${htmlEsc(s.orderId)} — ${htmlEsc(s.firstName + ' ' + s.lastName)}: ${htmlEsc(s.items)}`),
       ...b.newRepairs.map(r => `Repair ${htmlEsc(r.ticketId)} — ${htmlEsc(r.applianceType)}: ${htmlEsc(String(r.description).slice(0, 90))}`),
@@ -1601,6 +1620,12 @@ function sendDailyBriefing() {
     ...(b.safety.length ? ['', 'SAFETY: ' + b.safety.map(r => r.ticketId + ' - ' + r.applianceType + ' (' + r.firstName + ')').join(', ')] : []),
     ...text, '', 'Staff panel: ' + admin].join('\n');
   MailApp.sendEmail({ to: NOTIFY_EMAIL, name: 'Oceanside Appliance', subject: `Oceanside Appliance daily briefing, ${Utilities.formatDate(new Date(), 'America/Los_Angeles', 'EEE MMM d')}`, htmlBody: html, body: body });
+}
+
+function groupPosts(list) {
+  const out = [], byId = {};
+  list.forEach(x => { if (!byId[x.p.id]) out.push(byId[x.p.id] = { p: x.p, posts: [] }); byId[x.p.id].posts.push(x); });
+  return out;
 }
 
 function htmlToText(h) {
@@ -1639,11 +1664,163 @@ function autoTriageRepairs() {
   });
 }
 
-// ─── WHERE AN ITEM IS POSTED (Facebook Marketplace / OfferUp / Craigslist) ───
-const MARKETPLACES = { facebook: 'Facebook', offerup: 'OfferUp', craigslist: 'Craigslist' };
+// ─── WHERE AN ITEM IS POSTED (Facebook Marketplace / OfferUp / Craigslist / eBay / any other site) ───
+// p.listings = { facebook: { url, at, removedAt?, removedBy?, removedWhy?, checkedAt?, check? }, offerup: …, other: { url, at, site } }
+const MARKETPLACES = { facebook: 'Facebook', offerup: 'OfferUp', craigslist: 'Craigslist', ebay: 'eBay', other: 'Other site' };
+function listingsOf(p) {
+  let l = p && p.listings;
+  if (typeof l === 'string') { try { l = JSON.parse(l); } catch (err) { l = null; } }
+  return l && typeof l === 'object' ? l : {};
+}
+const liveListing = e => !!(e && e.url && !e.removedAt);
+const listingSite = (k, e) => k === 'other' ? (e && e.site) || 'Other site' : MARKETPLACES[k];
 function postedOn(p) {
-  const l = p && p.listings && typeof p.listings === 'object' ? p.listings : {};
-  return Object.keys(MARKETPLACES).filter(k => l[k] && l[k].url && !l[k].removedAt).map(k => MARKETPLACES[k]);
+  const l = listingsOf(p);
+  return Object.keys(MARKETPLACES).filter(k => liveListing(l[k])).map(k => listingSite(k, l[k]));
+}
+// Sold-out items whose posts are still up somewhere
+function soldButPosted(inventory) {
+  const out = [];
+  (inventory || readCollection('inventory')).forEach(p => {
+    if ((Number(p.stock) || 0) > 0) return;
+    const l = listingsOf(p);
+    Object.keys(MARKETPLACES).forEach(k => { if (liveListing(l[k])) out.push({ p: p, k: k, site: listingSite(k, l[k]), url: l[k].url }); });
+  });
+  return out;
+}
+
+// The staff app and the hourly link check both save p.listings. Merging site by site means
+// neither wipes out a take-down or a check result the other just recorded.
+function mergeListings(cur, inc) {
+  const a0 = listingsOf({ listings: cur }), b0 = listingsOf({ listings: inc });
+  const out = Object.assign({}, a0);
+  Object.keys(b0).forEach(k => {
+    const a = out[k], b = b0[k];
+    if (!b || typeof b !== 'object') return;
+    if (!a || a.url !== b.url) { out[k] = b; return; }
+    const m = Object.assign({}, a, b);
+    if (!b.removedAt && a.removedAt && b.at && b.at > a.removedAt) {
+      // Posted again after it came down (same link, e.g. a renewed Craigslist post): start fresh
+      ['removedAt', 'removedBy', 'removedWhy', 'check', 'checkedAt', 'goneHits'].forEach(f => { delete m[f]; });
+    } else if (a.checkedAt && (!b.checkedAt || a.checkedAt > b.checkedAt)) {
+      ['checkedAt', 'check', 'goneHits'].forEach(f => { if (a[f] === undefined) delete m[f]; else m[f] = a[f]; });
+    }
+    out[k] = m;
+  });
+  return out;
+}
+
+// ─── LINK CHECK: are the posts still up? ───
+// Facebook needs a login to see a post, so Facebook posts can't be checked from here. The others are
+// public pages: the site's own "deleted / expired / ended / sold" wording means the post is down; a
+// missing page (404) or a link that now goes somewhere else counts after two checks in a row.
+// Anything else (blocked, captcha, site error) changes nothing.
+const LISTING_GONE = [
+  [/This posting has been deleted by its author/i, 'deleted'],
+  [/This posting has expired/i, 'expired'],
+  [/This posting has been flagged for removal/i, 'removed by the site'],
+  [/This listing (?:was|has) ended|listing was ended by the seller|This listing sold on|Bidding (?:has )?ended on this item/i, 'ended'],
+  [/(?:This|The) (?:item|listing) (?:is|you're looking for is) no longer available|(?:This|The) (?:item|listing) (?:has been|was) (?:sold|removed|deleted)|This item has (?:been )?sold/i, 'no longer available']
+];
+const LISTING_BLOCKED = /captcha|are you a (?:human|robot)|verify (?:that )?you(?: are|'re) (?:a )?human|unusual traffic|pardon our interruption|access (?:to this page has been )?denied|request (?:was |has been )?blocked/i;
+
+function listingIdOf(url) {
+  const path = String(url).replace(/^https?:\/\/[^\/]+/i, '').split(/[?#]/)[0];
+  const uuid = path.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+  if (uuid) return uuid[0];
+  return (path.match(/\d{6,}/g) || []).sort((x, y) => y.length - x.length)[0] || '';
+}
+
+function probeListing(url) {
+  let u = url, res = null, code = 0;
+  for (let hop = 0; hop < 5; hop++) {
+    try { res = UrlFetchApp.fetch(u, { muteHttpExceptions: true, followRedirects: false }); }
+    catch (err) { return { state: 'blocked', why: 'couldn\'t reach the site' }; }
+    code = res.getResponseCode();
+    if (code < 300 || code >= 400) break;
+    const h = res.getHeaders(), key = Object.keys(h).filter(x => x.toLowerCase() === 'location')[0];
+    const loc = key ? String(h[key]) : '';
+    if (!loc) break;
+    u = /^https?:/i.test(loc) ? loc : /^\/\//.test(loc) ? 'https:' + loc : (u.match(/^https?:\/\/[^\/]+/i) || [''])[0] + (loc.charAt(0) === '/' ? '' : '/') + loc;
+  }
+  if (code >= 300 && code < 400) return { state: 'unknown', why: 'too many redirects' };
+  const html = code < 500 ? String(res.getContentText() || '') : '';
+  const text = html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<noscript[\s\S]*?<\/noscript>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&#39;|&rsquo;/g, "'").replace(/\s+/g, ' ');
+  for (let i = 0; i < LISTING_GONE.length; i++) if (LISTING_GONE[i][0].test(text)) return { state: 'gone', why: LISTING_GONE[i][1] };
+  if (code === 404 || code === 410) return { state: 'maybe', why: 'page not found' };
+  if (code !== 200) return { state: 'blocked', why: 'the site answered ' + code };
+  if (LISTING_BLOCKED.test(text.slice(0, 6000)) || /captcha|challenge|splashui/i.test(u.replace(/^https?:\/\/[^\/]+/i, '').split('?')[0])) return { state: 'blocked', why: 'the site asked for a captcha' };
+  const id = listingIdOf(url);
+  let landed = u;
+  try { landed = decodeURIComponent(u); } catch (err) { /* keep it as is */ }
+  if (id && landed.indexOf(id) < 0) return { state: 'maybe', why: 'the link now goes to a different page' };
+  return { state: 'live', why: '' };
+}
+
+// ▶ Runs hourly once setupAutomations has been run
+function autoCheckListings() { checkListings({}); }
+
+// Checks sold items' posts every run (until they're down) and in-stock items' posts about once a day.
+// A sold item's post that's down is marked taken down; an in-stock item's post that's down (expired,
+// deleted) is marked down too, so it goes back to "To post" in the staff panel.
+function checkListings(opts) {
+  opts = opts || {};
+  const more = timeBudget(opts.budgetMs || 4 * 60 * 1000);
+  const now = Date.now(), HOUR = 3600000;
+  const todo = [], results = [];
+  let facebook = 0;
+  readCollection('inventory').forEach(p => {
+    const l = listingsOf(p), sold = (Number(p.stock) || 0) <= 0;
+    Object.keys(MARKETPLACES).forEach(k => {
+      const e = l[k];
+      if (!liveListing(e)) return;
+      if (k === 'facebook' || !/^https?:\/\//i.test(e.url)) { if (sold) facebook++; return; }
+      const age = e.checkedAt ? now - new Date(e.checkedAt).getTime() : Infinity;
+      // A site that blocked the last check is tried less often
+      const due = opts.force ? age > 10 * 60 * 1000 : sold ? age > (e.check === 'blocked' ? 6 * HOUR : 50 * 60 * 1000) : age > 20 * HOUR;
+      if (due) todo.push({ id: p.id, name: p.name, k: k, site: listingSite(k, e), url: e.url, sold: sold });
+    });
+  });
+  todo.sort((x, y) => (y.sold ? 1 : 0) - (x.sold ? 1 : 0));
+  todo.slice(0, 40).forEach(t => {
+    if (!more()) return;
+    const r = probeListing(t.url);
+    results.push(Object.assign({}, t, r));
+  });
+  if (!results.length) return { checked: 0, results: [], updates: [], facebook: facebook, waiting: todo.length };
+
+  const stamp = new Date().toISOString();
+  const updates = withLock(() => {
+    const inv = readCollection('inventory'), byId = {}, changed = {};
+    inv.forEach(p => { byId[p.id] = p; });
+    results.forEach(r => {
+      const p = byId[r.id];
+      if (!p) return;
+      const l = changed[r.id] || JSON.parse(JSON.stringify(listingsOf(p)));
+      const e = l[r.k];
+      if (!e || e.url !== r.url || e.removedAt) return; // changed since: leave it
+      e.checkedAt = stamp;
+      e.check = r.state;
+      if (r.state === 'live') delete e.goneHits;
+      if (r.state === 'maybe') e.goneHits = (Number(e.goneHits) || 0) + 1;
+      if (r.state === 'gone' || (r.state === 'maybe' && e.goneHits >= 2)) {
+        e.removedAt = stamp; e.removedBy = 'auto-check'; e.removedWhy = r.why;
+        delete e.goneHits;
+        r.down = true;
+      }
+      changed[r.id] = l;
+    });
+    const recs = Object.keys(changed).map(id => ({ id: id, listings: changed[id] }));
+    if (recs.length) upsertRecords('inventory', recs, 'Link check', { onlyExisting: true });
+    const down = results.filter(r => r.down);
+    if (down.length) appendLog('listing_check', down.map(r => `${r.id} ${r.site}: ${r.why}${r.sold ? '' : ' (in stock)'}`).join('; '));
+    return recs;
+  });
+  return {
+    checked: results.length,
+    results: results.map(r => ({ id: r.id, name: r.name, k: r.k, site: r.site, url: r.url, sold: r.sold, state: r.down ? 'down' : r.state, why: r.why })),
+    updates: updates, facebook: facebook, waiting: Math.max(0, todo.length - results.length)
+  };
 }
 
 // ─── PRODUCT FEED (Google Merchant Center free listings + Meta catalog for Facebook/Instagram) ───
@@ -1720,7 +1897,7 @@ function refreshProductFeed() {
 // ▶ Run once from the editor to turn on the automations (safe to run again).
 function setupAutomations() {
   ScriptApp.getProjectTriggers()
-    .filter(t => ['autoTriageRepairs', 'sendDailyBriefing', 'autoFindImages', 'generateFollowups', 'autoResearchPrices', 'refreshProductFeed'].indexOf(t.getHandlerFunction()) >= 0)
+    .filter(t => ['autoTriageRepairs', 'sendDailyBriefing', 'autoFindImages', 'generateFollowups', 'autoResearchPrices', 'refreshProductFeed', 'autoCheckListings'].indexOf(t.getHandlerFunction()) >= 0)
     .forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('autoTriageRepairs').timeBased().everyMinutes(10).create();
   ScriptApp.newTrigger('sendDailyBriefing').timeBased().everyDays(1).atHour(7).inTimezone('America/Los_Angeles').create();
@@ -1729,8 +1906,9 @@ function setupAutomations() {
   try { polishSheets(); } catch (err) { Logger.log('Could not tidy the spreadsheet: ' + err); }
   ScriptApp.newTrigger('generateFollowups').timeBased().everyDays(1).atHour(6).inTimezone('America/Los_Angeles').create();
   ScriptApp.newTrigger('refreshProductFeed').timeBased().everyHours(1).create();
+  ScriptApp.newTrigger('autoCheckListings').timeBased().everyHours(1).create();
   try { const f = refreshProductFeed(); Logger.log('Product feed: ' + f.count + ' items → ' + f.sheetUrl); } catch (err) { Logger.log('Could not build the product feed: ' + err); }
-  Logger.log('On: repair diagnosis every 10 min, website image finder + price research every 15 min, product feed hourly, follow-up drafts daily at 6am, morning briefing daily at 7am Pacific.');
+  Logger.log('On: repair diagnosis every 10 min, website image finder + price research every 15 min, product feed + marketplace link check hourly, follow-up drafts daily at 6am, morning briefing daily at 7am Pacific.');
 }
 
 // ─── SHARED FACTS FOR THE CUSTOMER-FACING ASSISTANTS ───

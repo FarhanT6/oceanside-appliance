@@ -839,28 +839,55 @@ function openMovePhotos({ photos, start, fromId, onMove }) {
   renderPhotos(); renderList();
 }
 
-// ─── LISTINGS: Facebook Marketplace / OfferUp / Craigslist queue ───
-// Each item records where it's posted: p.listings = { facebook: { url, at, removedAt? }, offerup: …, craigslist: … }
+// ─── LISTINGS: Facebook Marketplace / OfferUp / Craigslist / eBay / any other site ───
+// Each item records where it's posted: p.listings = { facebook: { url, at, removedAt? }, offerup: …, other: { url, at, site } }
+// The backend checks the public posts every hour (not Facebook — that needs a login) and records
+// checkedAt/check, or removedAt + removedBy:'auto-check' when a post is down.
 const MARKET = {
   facebook: {
     name: 'Facebook Marketplace', short: 'Facebook', post: 'https://www.facebook.com/marketplace/create/item', publish: 'Publish',
     domain: /(^|\.)facebook\.com$|(^|\.)fb\.com$/, category: 'Appliances',
     tips: 'Choose "Item for sale". Location: Oceanside, CA.',
     condition: c => /^new/.test(c) && !/open/.test(c) ? 'New' : /open|excellent/.test(c) ? 'Used – Like New' : /good/.test(c) ? 'Used – Good' : 'Used – Fair',
+    todo: 'mark it sold on Facebook (or delete it)',
+    takeDown: 'Open the post and click "Mark as sold". If there\'s no such button, use the ••• menu → "Delete listing".',
   },
   offerup: {
     name: 'OfferUp', short: 'OfferUp', post: 'https://offerup.com/', publish: 'Post',
     domain: /(^|\.)offerup\.com$/, category: 'Home & garden › Appliances',
     tips: 'Use "Post an item" (or "Sell"). Choose local pickup only — no shipping. Location: Oceanside, CA 92054.',
     condition: c => /^new/.test(c) && !/open/.test(c) ? 'New' : /open/.test(c) ? 'Open box' : /part/.test(c) ? 'For parts' : 'Used (normal wear)',
+    todo: 'mark it sold on OfferUp (or archive it)',
+    takeDown: 'Open the post and choose "Mark as sold" (if it asks who bought it, choose someone else / sold elsewhere). If you can\'t, archive or delete it.',
   },
   craigslist: {
     name: 'Craigslist', short: 'Craigslist', post: 'https://post.craigslist.org/c/sdo', publish: 'Publish',
     domain: /(^|\.)craigslist\.org$/, category: 'for sale by dealer › appliances',
     tips: 'Area: San Diego; if it asks for a sub-area choose "north SD county". Type: "for sale by dealer" → "appliances". ZIP code 92054.',
     condition: c => /^new/.test(c) && !/open/.test(c) ? 'new' : /open/.test(c) ? 'like new' : /excellent/.test(c) ? 'excellent' : /good/.test(c) ? 'good' : /part/.test(c) ? 'salvage' : 'fair',
+    todo: 'delete it from your Craigslist account',
+    takeDown: 'Go to https://accounts.craigslist.org/login/home, find the post by its title and click "delete" (if it asks why, say it sold). If the post isn\'t in the account, open the post itself and use its delete/manage link if there is one; otherwise tell me.',
+  },
+  ebay: {
+    name: 'eBay', short: 'eBay', post: 'https://www.ebay.com/sl/sell', publish: 'List it',
+    domain: /(^|\.)ebay\.com$/, category: 'Home & Garden › Major Appliances',
+    tips: 'Choose "Buy It Now" (fixed price), not an auction. Delivery: local pickup only — item location Oceanside, CA 92054. Don\'t offer shipping.',
+    condition: c => /^new/.test(c) && !/open/.test(c) ? 'New' : /open/.test(c) ? 'Open box' : /part/.test(c) ? 'For parts or not working' : 'Used',
+    todo: 'end the listing on eBay',
+    takeDown: 'Go to My eBay → Selling → Active listings, find the item and choose "End listing". Reason: "The item is no longer available".',
+  },
+  other: {
+    name: 'Other site', short: 'other site', post: '', publish: 'Post',
+    domain: null, category: 'Appliances',
+    tips: 'Choose local pickup only — no shipping. Location: Oceanside, CA 92054.',
+    condition: c => /^new/.test(c) && !/open/.test(c) ? 'New' : /open/.test(c) ? 'Open box' : /part/.test(c) ? 'For parts' : 'Used',
+    todo: 'mark it sold or delete it on {site}',
+    takeDown: 'Open the post and mark it as sold. If the site has no "sold" option, delete or end the post.',
   },
 };
+// The site's name for one item's post ("other" posts remember which site they're on)
+const siteLabel = (k, l) => k === 'other' ? (l && l.site) || 'Other site' : MARKET[k].short;
+const siteFromHost = host => { const h = host.replace(/^www\.|^m\./, '').split('.'); const n = h.length > 2 && h[h.length - 2].length <= 3 ? h[h.length - 3] : h[h.length - 2] || host; return n.charAt(0).toUpperCase() + n.slice(1); };
 let lqFilter = { platform: 'facebook', tab: 'topost' };
 const lqOpen = new Set();          // items whose details are open (kept across refreshes)
 const lqPhotoFiles = new Map();    // id → prepared photo files (for one-tap "Save all photos")
@@ -874,7 +901,12 @@ function listingTakeDowns(inv) {
 }
 function listingPrefs() { try { return JSON.parse(localStorage.getItem('oa_listing_prefs') || '{"business":true,"asIs":true}'); } catch { return { business: true, asIs: true }; } }
 function setListingPref(k, v) { const prefs = listingPrefs(); prefs[k] = v; try { localStorage.setItem('oa_listing_prefs', JSON.stringify(prefs)); } catch {} renderListings(); }
-function openListingsTab(tab) { lqFilter.tab = tab; showTab('listings'); }
+function openListingsTab(tab) {
+  lqFilter.tab = tab;
+  const t = tab === 'takedown' ? listingTakeDowns() : [];
+  if (t.length && !t.some(x => x.platform === lqFilter.platform)) lqFilter.platform = t[0].platform;
+  showTab('listings');
+}
 function setLq(k, v) { lqFilter[k] = v; lqOpen.clear(); renderListings(); }
 
 function renderListingsSafely() {
@@ -893,6 +925,9 @@ function renderListings() {
   document.getElementById('lqBiz').checked = !!prefs.business || k === 'craigslist';
   document.getElementById('lqBiz').disabled = k === 'craigslist';
   document.getElementById('lqAsIs').checked = !!prefs.asIs;
+  const agentBtn = document.getElementById('lqAgentBtn');
+  if (agentBtn) agentBtn.innerHTML = lqFilter.tab === 'takedown' ? `${ic('sparkles')} Copy take-down steps for Claude`
+    : lqFilter.tab === 'posted' && k !== 'facebook' ? `${ic('refresh')} Check if they're still up` : `${ic('sparkles')} Copy instructions for Claude`;
 
   const groups = {
     topost: inv.filter(p => lqReady(p) && !activeListing(p, k)),
@@ -913,7 +948,8 @@ function renderListings() {
   const items = groups[lqFilter.tab].sort((a, b) => String(b.createdAt || b.id).localeCompare(String(a.createdAt || a.id)));
   if (!items.length) {
     list.innerHTML = `<div class="lq-empty">${lqFilter.tab === 'topost' ? `Everything that's ready is posted on ${esc(m.short)}.${notReady ? ` ${notReady} item${notReady > 1 ? 's aren’t' : ' isn’t'} ready yet — publish ${notReady > 1 ? 'them' : 'it'} and add a price and photos in Inventory.` : ''}`
-      : lqFilter.tab === 'posted' ? `Nothing posted on ${esc(m.short)} yet.` : `Nothing to take down — no sold items are still posted on ${esc(m.short)}.`}</div>`;
+      : lqFilter.tab === 'posted' ? `Nothing posted on ${k === 'other' ? 'other sites' : esc(m.short)} yet.`
+      : `Nothing to take down on ${k === 'other' ? 'other sites' : esc(m.short)}.${listingTakeDowns(inv).length ? ' Other sites still have some — see the numbers above.' : ''}`}</div>`;
     return;
   }
   if (lqFilter.tab === 'topost' && !lqOpen.size) lqOpen.add(items[0].id); // first one open, ready to go
@@ -929,24 +965,27 @@ function listingCard(p, k, prefs) {
   const cond = m.condition(String(p.condition || '').toLowerCase());
   const field = (label, value, copy, cls = '') => `<div class="lq-f ${cls}"><dt>${label}</dt><dd><span class="lq-v">${value}</span>${copy ? `<button type="button" class="link-btn" data-copy-text="${esc(copy)}" data-copy-what="${label}">${ic('copy')} Copy</button>` : ''}</dd></div>`;
   const ready = lqPhotoFiles.get(p.id);
-  let actions;
+  let actions, note = '';
   if (lqFilter.tab === 'topost') {
-    actions = `<a class="card-btn" href="${m.post}" target="_blank" rel="noopener">${ic('external')} Open ${esc(m.short)}</a>
-      <label class="lq-urlbox"><span class="sr-only">Paste the ${esc(m.short)} listing link</span><input type="url" class="lq-url" id="lqurl_${id}" placeholder="Paste the ${esc(m.short)} listing link" /></label>
+    const prev = p.listings && p.listings[k];
+    if (prev && prev.removedBy === 'auto-check') note = `<div class="lq-note warn">${ic('alert')}<span>Your last ${esc(siteLabel(k, prev))} post went down ${formatDate(prev.removedAt)} (${esc(prev.removedWhy || 'not found')}). Post it again.</span></div>`;
+    actions = `${m.post ? `<a class="card-btn" href="${m.post}" target="_blank" rel="noopener">${ic('external')} Open ${esc(m.short)}</a>` : ''}
+      <label class="lq-urlbox"><span class="sr-only">Paste the ${esc(m.short)} listing link</span><input type="url" class="lq-url" id="lqurl_${id}" placeholder="${k === 'other' ? 'Paste the listing link from any site' : `Paste the ${esc(m.short)} listing link`}" /></label>
       <button type="button" class="card-btn primary" onclick="markListingPosted('${id}','${k}')">${ic('check')} Mark posted</button>`;
   } else if (lqFilter.tab === 'posted') {
-    actions = `<a class="card-btn" href="${esc(live.url)}" target="_blank" rel="noopener">${ic('external')} Open post</a>
-      <span class="hint">Posted ${formatDate(live.at)}</span><span style="flex:1"></span>
+    actions = `<a class="card-btn" href="${esc(live.url)}" target="_blank" rel="noopener">${ic('external')} Open ${k === 'other' ? esc(siteLabel(k, live)) + ' post' : 'post'}</a>
+      <span class="hint">Posted ${formatDate(live.at)} · ${checkLabel(k, live)}</span><span style="flex:1"></span>
       <button type="button" class="card-btn" onclick="markListingRemoved('${id}','${k}')">Mark taken down</button>`;
   } else {
-    actions = `<span class="hint">Sold — delete it or mark it sold on ${esc(m.short)}, then:</span>
+    actions = `<span class="hint">Sold — ${esc(m.todo.replace('{site}', siteLabel(k, live)))}, then:</span>
       <a class="card-btn" href="${esc(live.url)}" target="_blank" rel="noopener">${ic('external')} Open post</a>
       <button type="button" class="card-btn primary" onclick="markListingRemoved('${id}','${k}')">${ic('check')} Mark taken down</button>`;
   }
   return `<details class="lq-item" data-id="${id}" ${lqOpen.has(p.id) ? 'open' : ''}>
     <summary>
       <span class="lq-thumb">${photos[0] ? `<img src="${esc(photos[0])}" alt="" loading="lazy" />` : ic('camera')}</span>
-      <span class="lq-head"><strong>${esc(t.title)}</strong><small>$${esc(Number(p.price).toLocaleString())} · ${esc(cond)}${p.storageLocation ? ' · ' + esc(p.storageLocation) : ''} · ${photos.length} photo${photos.length === 1 ? '' : 's'}</small></span>
+      <span class="lq-head"><strong>${esc(t.title)}</strong><small>${live && live.url && k === 'other' && lqFilter.tab !== 'topost' ? esc(siteLabel(k, live)) + ' · ' : ''}$${esc(Number(p.price).toLocaleString())} · ${esc(cond)}${p.storageLocation ? ' · ' + esc(p.storageLocation) : ''} · ${photos.length} photo${photos.length === 1 ? '' : 's'}</small></span>
+      ${lqFilter.tab === 'posted' && live && live.goneHits ? `<span class="lq-flag" title="The link didn't open last time — checking again">Checking…</span>` : ''}
       <span class="lq-chev">${ic('chevron-right')}</span>
     </summary>
     <div class="lq-body">
@@ -962,7 +1001,7 @@ function listingCard(p, k, prefs) {
           <button type="button" class="card-btn" data-lq-save="${id}" ${ready ? '' : 'disabled'}>${ic('download')} <span>${ready ? saveLabel(ready.length) : 'Getting photos ready…'}</span></button>
         </dd></div>
       </dl>
-      <div class="lq-actions">${actions}</div>
+      ${note}<div class="lq-actions">${actions}</div>
     </div>
   </details>`;
 }
@@ -1020,34 +1059,128 @@ function markListingPosted(id, k) {
   const input = document.getElementById('lqurl_' + id);
   const url = (input?.value || '').trim();
   let host = '';
-  try { host = new URL(url).hostname; } catch {}
-  if (!/^https?:\/\//i.test(url) || !host) { input?.focus(); return showAdminToast(`⚠️ Paste the link to the ${MARKET[k].short} listing first`); }
-  if (!MARKET[k].domain.test(host) && !confirm(`That link isn't a ${MARKET[k].short} link (${host}). Save it anyway?`)) return;
+  try { host = new URL(url).hostname.toLowerCase(); } catch {}
+  if (!/^https?:\/\//i.test(url) || !host) { input?.focus(); return showAdminToast(`⚠️ Paste the link to the ${k === 'other' ? 'listing' : MARKET[k].short + ' listing'} first`); }
+  let entry = { url, at: new Date().toISOString() };
+  if (k === 'other') {
+    const known = Object.keys(MARKET).find(x => MARKET[x].domain && MARKET[x].domain.test(host));
+    if (known) k = known; // a Craigslist/eBay/… link pasted under "Other site" goes where it belongs
+    else entry.site = siteFromHost(host);
+  } else if (!MARKET[k].domain.test(host) && !confirm(`That link isn't a ${MARKET[k].short} link (${host}). Save it anyway?`)) return;
   input.value = '';
   lqOpen.delete(id);
-  saveListings(id, l => { l[k] = { url, at: new Date().toISOString() }; }, `listed on ${MARKET[k].short}`);
-  showAdminToast(`✅ Marked as posted on ${MARKET[k].short}`);
+  const label = siteLabel(k, entry);
+  saveListings(id, l => { l[k] = entry; }, `listed on ${label}`);
+  showAdminToast(`✅ Marked as posted on ${label}`);
 }
 function markListingRemoved(id, k) {
-  saveListings(id, l => { if (l[k]) l[k].removedAt = new Date().toISOString(); }, `taken down from ${MARKET[k].short}`);
-  showAdminToast(`✅ Marked as taken down from ${MARKET[k].short}`);
+  const p = getStore('inventory').find(x => x.id === id);
+  const label = siteLabel(k, p?.listings?.[k]);
+  saveListings(id, l => { if (l[k]) { l[k].removedAt = new Date().toISOString(); l[k].removedBy = 'staff'; } }, `taken down from ${label}`);
+  showAdminToast(`✅ Marked as taken down from ${label}`);
+}
+
+// What the hourly link check last found, for the Posted tab
+function checkLabel(k, l) {
+  if (k === 'facebook') return 'Facebook posts can\'t be checked automatically';
+  if (!l.checkedAt) return 'not checked yet';
+  if (l.check === 'live') return `still up (checked ${timeAgo(l.checkedAt)})`;
+  if (l.check === 'blocked' || l.check === 'unknown') return `couldn't check automatically (${timeAgo(l.checkedAt)})`;
+  return `checked ${timeAgo(l.checkedAt)}`;
+}
+function timeAgo(iso) {
+  const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+  return m < 2 ? 'just now' : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : formatDate(iso);
+}
+
+// The page-top button does what fits the tab you're on
+function listingsAgentAction() {
+  if (lqFilter.tab === 'takedown') return copyTakeDownInstructions();
+  if (lqFilter.tab === 'posted' && lqFilter.platform !== 'facebook') return checkPostsNow();
+  return copyAgentInstructions();
+}
+
+// Asks the backend to check every post now (it also does this on its own every hour)
+async function checkPostsNow() {
+  const m = openAdminModal({
+    title: 'Are the posts still up?',
+    body: `<div id="pcOut"><div class="ai-note">${ic('refresh')}<span>Opening each post to see if it's still up — this can take a minute…</span></div></div>`,
+  });
+  try {
+    const r = await apiPost('admin_check_listings');
+    if (r.updates?.length) {
+      const inv = getStore('inventory');
+      r.updates.forEach(u => { const p = inv.find(x => x.id === u.id); if (p) p.listings = u.listings; });
+      setStore('inventory', inv);
+      renderListings(); renderDashboard();
+    }
+    const by = st => r.results.filter(x => x.state === st);
+    const down = by('down'), live = by('live'), maybe = by('maybe'), cant = r.results.filter(x => x.state === 'blocked' || x.state === 'unknown');
+    const li = x => `<li><strong>${esc(x.name || x.id)}</strong> — <a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.site)}</a>${x.why ? ` <span class="hint">(${esc(x.why)})</span>` : ''}</li>`;
+    const block = (title, list, tip = '') => list.length ? `<div class="settings-h">${title} (${list.length})</div><ul class="pc-list">${list.map(li).join('')}</ul>${tip ? `<p class="hint">${tip}</p>` : ''}` : '';
+    const soldDown = down.filter(x => x.sold), stockDown = down.filter(x => !x.sold);
+    m.$('#pcOut').innerHTML = (r.checked ? `<p class="am-lead">Checked <strong>${r.checked}</strong> post${r.checked === 1 ? '' : 's'}.</p>` : `<p class="am-lead">Nothing new to check — every post was checked in the last few minutes${r.facebook ? ', and Facebook posts can\'t be checked from here' : ''}.</p>`) +
+      block('Sold — already down, marked taken down', soldDown) +
+      block('In stock but the post is down — back in “To post”', stockDown, 'Usually an expired Craigslist post. Post it again from To post.') +
+      block('Didn\'t open — will check again in an hour', maybe) +
+      block('Still up', live.filter(x => x.sold), 'These sold but are still up — use “Copy take-down steps for Claude” on the Take down tab, or take them down yourself.') +
+      block('Couldn\'t check automatically', cant, 'The site blocked the check. Open the post to see for yourself.') +
+      (r.facebook ? `<p class="hint">${r.facebook} sold item${r.facebook === 1 ? ' is' : 's are'} still marked as posted on Facebook. Facebook needs your login, so those can only be taken down from your browser — use “Copy take-down steps for Claude”.</p>` : '') +
+      (r.waiting ? `<p class="hint">${r.waiting} more will be checked in the next hourly run.</p>` : '');
+  } catch (err) {
+    m.$('#pcOut').innerHTML = `<div class="ai-err">${/Unknown request/i.test(err.message || '') ? 'Deploy the latest Apps Script (new version) first, then try again.' : err.code === 'unauthorized' ? 'Staff key missing — open Settings.' : '⚠️ ' + esc(err.message)}</div>`;
+  }
+}
+
+// One set of steps for Claude in Chrome that covers every sold item still posted, on every site
+function copyTakeDownInstructions() {
+  const list = listingTakeDowns();
+  if (!list.length) return showAdminToast('✅ Nothing to take down — no sold items are still posted');
+  const base = location.href.split('#')[0];
+  const items = [], byId = new Map();
+  list.forEach(({ p, platform: k }) => {
+    if (!byId.has(p.id)) { byId.set(p.id, { p, posts: [] }); items.push(byId.get(p.id)); }
+    byId.get(p.id).posts.push(k);
+  });
+  const sites = [...new Set(list.map(t => t.platform))];
+  const text = `Please take down my sold appliance listings for Oceanside Appliance, using this Chrome window where I'm already signed in to each site.
+
+These items have sold, but their posts are still up:
+${items.map(({ p, posts }, i) => `${i + 1}. ${p.name}${p.model ? ` (model ${p.model})` : ''}
+${posts.map(k => `   • ${siteLabel(k, p.listings[k])}: ${p.listings[k].url}`).join('\n')}`).join('\n')}
+
+First, show me this list and wait for me to reply "OK". Then, for each post:
+${sites.map(k => `- ${k === 'other' ? 'Other sites' : MARKET[k].name}: ${MARKET[k].takeDown}`).join('\n')}
+After each one, go to my staff portal page for that site's take-downs:
+${sites.map(k => `- ${k === 'other' ? 'Other sites' : MARKET[k].short}: ${base}#listings/${k}/takedown`).join('\n')}
+find the item there and click "Mark taken down" (it's inside the item — click the item to open it).
+
+Rules: only touch the posts listed above — don't edit, renew or delete anything else. Never message buyers, accept offers or change prices. If a post is already gone, just mark it taken down. If a site shows a warning or a captcha, or asks for a verification code or password, stop and tell me.`;
+  copyText(text, `Take-down steps copied (${list.length} post${list.length === 1 ? '' : 's'}) — paste them into Claude in Chrome`);
 }
 
 // Ready-to-paste instructions for Claude in Chrome (it works in your own logged-in browser)
 function copyAgentInstructions() {
   const k = lqFilter.platform, m = MARKET[k];
+  let siteName = m.name, start = m.post;
+  if (k === 'other') {
+    const s = (prompt('Which site should Claude post on? (for example nextdoor.com)') || '').trim();
+    if (!s) return;
+    siteName = s;
+    start = /^https?:\/\//i.test(s) ? s : 'https://' + s.replace(/^\/+/, '');
+  }
   const page = `${location.href.split('#')[0]}#listings/${k}/topost`;
-  const text = `Please post my appliance listings on ${m.name} for Oceanside Appliance, using this Chrome window where I'm already signed in.
+  const text = `Please post my appliance listings on ${siteName} for Oceanside Appliance, using this Chrome window where I'm already signed in.
 
 Where the listings are: ${page}
-That page (my staff portal) shows every appliance still to post on ${m.short} under "To post". Click an item to open it — it shows the exact Title, Price, Category, Condition, Location, Description and Photos to use.
+That page (my staff portal) shows every appliance still to post${k === 'other' ? '' : ` on ${m.short}`} under "To post". Click an item to open it — it shows the exact Title, Price, Category, Condition, Location, Description and Photos to use.
 
 Post up to 5 items this time, starting from the top. For each item:
-1. Open ${m.post} in a new tab.
+1. Open ${start} in a new tab${k === 'other' ? ' and start a new listing (an item for sale)' : ''}.
 2. Fill in the form with the item's details exactly as shown on the staff page. Don't change the price and don't add anything that isn't in the description. ${m.tips} If a dropdown doesn't have the exact wording, pick the closest option.
 3. Photos: add the item's photos in the order shown ("Save all photos" on the item downloads them to this computer). If you can't attach the photos yourself, stop and ask me to add them, then carry on.
 4. Before you click the final "${m.publish}" button, stop and show me the filled-in listing. Only publish after I reply "OK".
-5. Once it's published, copy the new listing's link. Back on the staff page, paste it into "Paste the ${m.short} listing link" on that item and click "Mark posted".
+5. Once it's published, copy the new listing's link. Back on the staff page, paste it into the "Paste the … listing link" box on that item and click "Mark posted".
 6. Wait 2–3 minutes before starting the next item.
 
 Rules: never message buyers, accept offers, change prices or enter payment or bank details. If a site shows a warning or a captcha, or asks for a verification code, stop and tell me.`;
@@ -1059,11 +1192,14 @@ function openListingsHelp() {
     title: 'Posting listings with Claude',
     body: `<ol class="help-steps">
       <li><strong>Once:</strong> on your computer, install <strong>Claude in Chrome</strong> from the Chrome Web Store and sign in with your Claude account. Open this staff panel in that Chrome and sign in.</li>
-      <li>Go to <strong>Listings</strong>, pick the site (Facebook Marketplace, OfferUp or Craigslist) and tap <strong>Copy instructions for Claude</strong>.</li>
+      <li>Go to <strong>Listings</strong>, pick the site (Facebook Marketplace, OfferUp, Craigslist, eBay or another site) and tap <strong>Copy instructions for Claude</strong>.</li>
       <li>Open the Claude side panel in Chrome and paste. Claude opens each item, fills in the site's form, adds the photos and <strong>stops before Publish</strong> so you can check it. Reply “OK” and it publishes, then records the link here.</li>
       <li>It does up to 5 items at a time, a few minutes apart. Do a batch a day rather than everything at once.</li>
-      <li>When something sells, tap <strong>Record sale</strong> as usual. It shows up under <strong>Take down</strong> here (and on Today) for every site it's still posted on.</li>
+      <li>When something sells, tap <strong>Record sale</strong> as usual. It shows up under <strong>Take down</strong> here, on Today and in the morning email for every site it's still posted on.</li>
+      <li>On <strong>Take down</strong>, tap <strong>Copy take-down steps for Claude</strong> and paste. One set of steps covers every sold item on every site: Claude shows you the list, waits for your OK, marks each post sold (or deletes it) and checks it off here.</li>
     </ol>
+    <div class="settings-h">Automatic checks</div>
+    <p class="hint">Every hour the system opens your OfferUp, Craigslist, eBay and other-site posts. A sold item's post that's already down is checked off for you. An in-stock item's post that went down (an expired Craigslist post, say) goes back to <strong>To post</strong> so you can post it again. Facebook needs your login, so Facebook posts can't be checked this way. Some sites block automatic checks; those just stay as they are. <a href="#" onclick="checkPostsNow();return false">Check now</a></p>
     <p class="hint">Why it stops before Publish: Facebook, OfferUp and Craigslist don't allow fully automated posting, and accounts that post too fast get restricted. You stay the one who publishes. Want items to show up without posting at all? Use <a href="#" onclick="openProductFeed();return false">the Google &amp; Facebook product feed</a>.</p>`,
   });
 }
@@ -1350,7 +1486,9 @@ function openRecordSale(id) {
     saveRemote('inventory', [{ id: p.id, stock: p.stock, _expectStock: before }], 'Record sale');
     renderInventory(); renderSales(); renderDashboard();
     m.close();
-    showAdminToast(`✅ Sale recorded — ${p.name}${p.stock <= 0 ? ' is now sold out on the website' : ''}`);
+    const stillUp = p.stock <= 0 ? Object.keys(MARKET).filter(k => activeListing(p, k)).map(k => siteLabel(k, p.listings[k])) : [];
+    showAdminToast(stillUp.length ? `✅ Sale recorded. Still posted on ${stillUp.join(', ')} — see Listings › Take down`
+      : `✅ Sale recorded — ${p.name}${p.stock <= 0 ? ' is now sold out on the website' : ''}`);
   });
 }
 
