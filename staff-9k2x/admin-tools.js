@@ -144,8 +144,8 @@ async function uploadPhoto(file) {
 
 // ─── Saved price research (staff only — never shown on the website) ───
 // Everything the price research found is kept (shown again whenever the item is opened)
-function priceResearchFrom(r, at) {
-  return { suggested: Math.round(r.suggestedPrice) || 0, low: Math.round(r.rangeLow) || 0, high: Math.round(r.rangeHigh) || 0,
+function priceResearchFrom(r, at, product) {
+  return { condition: product?.condition || '', modelKey: product ? OAPricing.identity(product) : '', suggested: Math.round(r.suggestedPrice) || 0, low: Math.round(r.rangeLow) || 0, high: Math.round(r.rangeHigh) || 0,
            msrp: Math.round(r.msrp) || 0, msrpNote: String(r.msrpNote || '').slice(0, 300), confidence: r.confidence || '',
            reasoning: String(r.reasoning || '').slice(0, 800),
            comparables: (Array.isArray(r.comparables) ? r.comparables : []).slice(0, 8)
@@ -267,6 +267,7 @@ function openProductEditor(id) {
           <label class="af"><span class="af-label">Stock *</span><input id="pe-stock" type="number" min="0" step="1" value="${esc(p.stock ?? 1)}" /></label>
           <label class="af"><span class="af-label">MSRP / retail ($)</span><input id="pe-msrp" type="number" min="0" value="${esc(p.msrp || '')}" placeholder="Shows savings" /></label>
           <label class="af"><span class="af-label">Competitor price ($)</span><input id="pe-ref" type="number" min="0" value="${esc(p.refPrice || '')}" placeholder="e.g. Lowe's price" /></label>
+          ${pricingEditorMarkup()}
           <div class="af span2" id="peRange">${p.priceResearch ? priceRangeBox(p.priceResearch) : `<div class="range-box empty"><span>No price research yet${p.priceResearchNote ? ' — ' + esc(p.priceResearchNote) : ' — it runs automatically, or tap “Research the price online”.'}</span></div>`}</div>
           <div class="af span2 price-agent" id="peByModelBox">
             <button type="button" class="ai-btn" id="peByModel">${ic('refresh')}<span>Update details &amp; price from this model #</span></button>
@@ -292,6 +293,7 @@ function openProductEditor(id) {
       <button type="button" class="card-btn primary" id="peSave">${existing ? 'Save changes' : 'Add to inventory'}</button>`,
   });
 
+  const pricing = bindPricingEditor(m, p, () => research);
   const qaTouched = new Set();
   m.$('.qa-panel').addEventListener('change', e => { if (e.target.dataset.qaCheck) qaTouched.add(e.target.dataset.qaCheck); });
   const grid = m.$('#peGrid');
@@ -540,11 +542,12 @@ function openProductEditor(id) {
     try {
       const { pricing: r, at } = await apiPost('admin_ai_price', { product });
       if (r.suggestedPrice || r.rangeLow) {
-        research = priceResearchFrom(r, at);
+        research = priceResearchFrom(r, at, product);
+        pricing.researchUpdated(research);
         const n = addMissingSpecsText(m.$('#pe-specs'), research.specs);
         if (n) showAdminToast(`📐 Added ${n} spec${n > 1 ? 's' : ''} (dimensions etc.) — save to keep`);
         m.$('#peRange').innerHTML = priceRangeBox(research);
-        if (existing) { // keep the research even if this window is closed without saving
+        if (existing && OAPricing.identity(existing) === OAPricing.identity(product)) { // only save research for the current stored identity
           const all = getStore('inventory'); const rec = all.find(x => x.id === existing.id);
           if (rec) { rec.priceResearch = research; setStore('inventory', all); renderInventory(); }
           saveRemote('inventory', [{ id: existing.id, priceResearch: research }], 'price research');
@@ -630,7 +633,7 @@ function openProductEditor(id) {
     },
   });
 
-  m.$('#peSave').addEventListener('click', () => {
+  m.$('#peSave').addEventListener('click', async () => {
     const val = sel => m.$(sel).value.trim();
     const name = val('#pe-name'), brand = val('#pe-brand'), category = val('#pe-category');
     const price = parseFloat(val('#pe-price')), stock = parseInt(val('#pe-stock'), 10);
@@ -659,27 +662,37 @@ function openProductEditor(id) {
     fields.verification = qaBuild(p, next, requested, qaTouched);
     const failedChecks = [...requested].filter(key => !qaValid({ ...next, verification: fields.verification }, key));
     if (failedChecks.length) return showAdminToast('⚠️ Review or uncheck changed/incomplete checks: ' + failedChecks.join(', '));
+    const productId = existing ? existing.id : 'PROD-' + Date.now();
+    const button = m.$('#peSave');
+    if (button.disabled) return;
+    button.disabled = true;
+    let privateModel;
+    try { privateModel = await pricing.prepare({ id: productId, ...fields }); }
+    catch (err) { button.disabled = false; return showAdminToast('Pricing: ' + err.message); }
+    if (privateModel) fields.pricingModel = privateModel;
     const inv = getStore('inventory');
     let send;
     if (existing) {
       const record = inv.find(x => x.id === existing.id);
-      if (!record) { m.close(); return showAdminToast('⚠️ This product was removed (maybe on another device) — nothing saved'); }
-      // Only send what was changed in this window, so newer data saved elsewhere is never overwritten
+      if (!record) { button.disabled = false; m.close(); return showAdminToast('⚠️ This product was removed — nothing saved'); }
       send = { id: existing.id };
       Object.keys(fields).forEach(k => { if (JSON.stringify(fields[k]) !== JSON.stringify(opened[k])) send[k] = fields[k]; });
       if (send.stock !== undefined) send._expectStock = opened.stock;
       if (existing.imagesAutoPicked && qaTouched.has('images') && requested.has('images') && qaValid({...next, verification:fields.verification},'images')) send.imagesAutoPicked = false;
       if (Object.keys(send).length === 1) { m.close(); return showAdminToast('Nothing changed'); }
-      Object.assign(record, send); delete record._expectStock;
     } else {
-      send = Object.assign({ id: 'PROD-' + Date.now(), createdAt: new Date().toISOString() }, fields);
-      inv.push(Object.assign({}, send));
+      send = Object.assign({ id: productId, createdAt: new Date().toISOString() }, fields);
     }
-    setStore('inventory', inv);
-    syncStorefront();
-    renderInventory();
-    renderDashboard();
-    saveRemote('inventory', [send], 'Edit product');
+    // Retain the form on save failure. Apply private data only after the authenticated write succeeds.
+    const ok = await saveRemote('inventory', [send], 'Edit product');
+    if (!ok) { button.disabled = false; return; }
+    if (privateModel) OAPricing.remember({id:productId,...fields},privateModel);
+    const latest = getStore('inventory');
+    const record = latest.find(x => x.id === productId);
+    if (record) { Object.assign(record, send); delete record._expectStock; }
+    else latest.push({...send});
+    setStore('inventory', latest);
+    syncStorefront(); renderInventory(); renderDashboard();
     m.close();
     showAdminToast(existing ? `✅ ${name} saved` : `✅ ${name} added`);
   });
