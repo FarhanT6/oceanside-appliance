@@ -499,7 +499,7 @@ function deleteRepair(ticketId) {
 // ─── INVENTORY: tabs + filters ───
 const INV_TABS = [
   ['instock', 'In stock'], ['live', 'Live on site'], ['drafts', 'Drafts'],
-  ['attention', 'Needs attention'], ['soldout', 'Sold out'], ['all', 'All'],
+  ['verification', 'Needs verification'], ['marketready', 'Marketplace ready'], ['attention', 'Needs attention'], ['soldout', 'Sold out'], ['all', 'All'],
 ];
 const INV_SORTS = [
   ['newest', 'Newest first'], ['name', 'Name A–Z'], ['price-desc', 'Price: high to low'], ['price-asc', 'Price: low to high'],
@@ -527,6 +527,7 @@ const locKey = l => String(l || '').trim().toLowerCase();
 // What still needs doing before an item is ready to sell
 function invIssues(p) {
   const out = [];
+  if (Number(p.stock)>0 && !qaReady(p)) out.push([`Verified ${6-qaMissing(p).length}/6`, qaMissing(p).map(x=>x[1]).join(', ')]);
   if (!(Number(p.price) > 0)) out.push(['No price', 'Set a price before it can be sold on the website']);
   if (!String(p.imageUrl || '').trim()) out.push(['No web image', p.imageSearchNote || 'Customers see an icon until it has a website image']);
   else if (p.imagesAutoPicked) out.push(['Check images', 'Website images were picked automatically — open the item to review them']);
@@ -540,6 +541,8 @@ function invInTab(p, tab) {
     case 'instock': return inStock;
     case 'live': return inStock && !p.draft;
     case 'drafts': return inStock && !!p.draft;
+    case 'verification': return inStock && !qaReady(p);
+    case 'marketready': return inStock && qaReady(p);
     case 'attention': return inStock && invIssues(p).length > 0;
     case 'soldout': return !inStock;
     default: return true;
@@ -1070,7 +1073,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Links like …/staff-9k2x/#listings/facebook open that page directly (used by the Claude instructions)
   const route = location.hash.slice(1).split('/');
-  if (route[0] === 'listings') { if (MARKET[route[1]]) lqFilter.platform = route[1]; if (['topost', 'posted', 'takedown'].includes(route[2])) lqFilter.tab = route[2]; showTab('listings'); }
+  if (route[0] === 'listings') { if (MARKET[route[1]]) lqFilter.platform = route[1]; if (['review', 'topost', 'posted', 'takedown'].includes(route[2])) lqFilter.tab = route[2]; showTab('listings'); }
 
   if (!getAdminKey()) {
     setSheetsState('nokey');

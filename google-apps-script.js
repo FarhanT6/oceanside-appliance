@@ -1072,7 +1072,7 @@ function extractPageImages(html, pageUrl) {
 function findProductImages(p, refs, diag) {
   diag = diag || {};
   const brand = clean(p.brand, 60), model = clean(p.model, 60), name = clean(p.name, 150), desc = clean(p.desc, 400);
-  if (!model && !name) throw new Error('Add a model number or product name first.');
+  if (!model || /^(unknown|unidentified|n\/a|none|tbd)$/i.test(model)) throw new Error('Add the exact model number from the unit label first.');
 
   // 1. Search for product pages
   const messages = [{ role: 'user', content:
@@ -1175,13 +1175,15 @@ function markAttempt(id, fields) {
 
 // Finds and saves website images for one product. Returns the fields to update.
 function autoImagesFor(p) {
+  // Automatic results are only suggestions; never overwrite a verified image or approve its check.
+  if (!String(p.model || '').trim() || /^(unknown|unidentified|n\/a|none|tbd)$/i.test(String(p.model).trim())) return {id:p.id,imageSearchNote:'Model-label photo required before online lookup.'};
   const update = { id: p.id, imageSearchAt: new Date().toISOString(), imageSearchTries: (Number(p.imageSearchTries) || 0) + 1 };
   markAttempt(p.id, { imageSearchAt: update.imageSearchAt, imageSearchTries: update.imageSearchTries });
   try {
     const refs = String(p.internalPhotos || '').split(/[\s,]+/).filter(Boolean);
     const diag = {};
     const picks = findProductImages(p, refs, diag)
-      .filter(c => (c.sameModel === 'yes' || c.sameModel === 'likely') && c.colorMatches !== 'no' && c.clean)
+      .filter(c => c.sameModel === 'yes' && c.colorMatches === 'yes' && c.clean)
       .slice(0, 3);
     const results = picks.map(c => ({ c: c, r: importImageFromUrl(c.imageUrl, p.model || p.name) })).filter(x => x.r.success);
     if (results.length) {
@@ -1209,7 +1211,7 @@ function autoFindImages() {
   if (!PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY')) return;
   const now = Date.now(), more = timeBudget(3.5 * 60 * 1000);
   readCollection('inventory')
-    .filter(p => !String(p.imageUrl || '').trim() && (p.model || p.name) && (Number(p.stock) || 0) > 0)
+    .filter(p => !String(p.imageUrl || '').trim() && String(p.model || '').trim() && !/^(unknown|unidentified|n\/a|none|tbd)$/i.test(String(p.model).trim()) && (Number(p.stock) || 0) > 0)
     .filter(p => !p.imageSearchAt || ((Number(p.imageSearchTries) || 1) < 3 && now - new Date(p.imageSearchAt).getTime() > 6 * 3600000))
     .slice(0, 3)
     .forEach(p => { if (more()) autoImagesFor(p); });

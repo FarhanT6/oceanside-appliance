@@ -217,6 +217,7 @@ function openProductEditor(id) {
     priceResearch: p.priceResearch || null, imageUrl: imagesOf(p).join(', '),
     internalPhotos: String(p.internalPhotos || '').split(/[\s,]+/).filter(Boolean).join(', '),
     stockPhotos: imagesOf(p).length > 0 && !!p.stockPhotos, draft: !!p.draft,
+    qaInspectionNotes: p.qaInspectionNotes || '', verification: p.verification || { version: 1, checks: {} },
   };
   const specsText = Object.entries(p.specs && typeof p.specs === 'object' ? p.specs : {}).map(([k, v]) => `${k}: ${v}`).join('\n');
 
@@ -281,6 +282,7 @@ function openProductEditor(id) {
           <label class="af span2"><span class="af-label">Storage location <span class="hint">staff only</span></span><input id="pe-location" value="${esc(p.storageLocation)}" placeholder="e.g. Unit A, back row" /></label>
           <label class="af span2"><span class="af-label">Description</span><textarea id="pe-desc" rows="4" placeholder="Size, color, features, any cosmetic marks…">${esc(p.desc)}</textarea></label>
           <label class="af span2"><span class="af-label">Specs <span class="hint">one per line, like “Capacity: 4.5 cu ft”</span></span><textarea id="pe-specs" rows="3" placeholder="Width: 30 in&#10;Color: Stainless">${esc(specsText)}</textarea></label>
+          ${qaEditorMarkup(p)}
         </div>
       </div>`,
     footer: `
@@ -290,6 +292,8 @@ function openProductEditor(id) {
       <button type="button" class="card-btn primary" id="peSave">${existing ? 'Save changes' : 'Add to inventory'}</button>`,
   });
 
+  const qaTouched = new Set();
+  m.$('.qa-panel').addEventListener('change', e => { if (e.target.dataset.qaCheck) qaTouched.add(e.target.dataset.qaCheck); });
   const grid = m.$('#peGrid');
   const status = m.$('#peStatus');
   function renderPhotos() {
@@ -338,7 +342,7 @@ function openProductEditor(id) {
     try {
       const { candidates } = await apiPost('admin_ai_find_images', { product, refs: photos.slice(0, 2) });
       if (!candidates.length) { out.innerHTML = `<div class="ai-err">No matching product images found. Try adding the exact model number, or paste an image link.</div>`; return; }
-      const picked = new Set(candidates.map((c, i) => i).filter(i => candidates[i].clean && candidates[i].sameModel !== 'unsure').slice(0, 3));
+      const picked = new Set(candidates.map((c, i) => i).filter(i => candidates[i].clean && candidates[i].sameModel === 'yes' && candidates[i].colorMatches === 'yes').slice(0, 3));
       const draw = () => {
         out.innerHTML = `
           <div class="find-grid">${candidates.map((c, i) => `
@@ -648,6 +652,13 @@ function openProductEditor(id) {
       stockPhotos: web.length > 0 && m.$('#pe-stocklabel').checked,
       draft: !m.$('#pe-live').checked,
     };
+    fields.qaInspectionNotes = val('#qa-inspection');
+    const requested = new Set([...m.$('.qa-panel').querySelectorAll('[data-qa-check]:checked')].map(el => el.dataset.qaCheck));
+    // An automatic image is only acknowledged by an explicit image-review check.
+    const next = { ...p, ...fields, imagesAutoPicked: p.imagesAutoPicked && !qaTouched.has('images') };
+    fields.verification = qaBuild(p, next, requested, qaTouched);
+    const failedChecks = [...requested].filter(key => !qaValid({ ...next, verification: fields.verification }, key));
+    if (failedChecks.length) return showAdminToast('⚠️ Review or uncheck changed/incomplete checks: ' + failedChecks.join(', '));
     const inv = getStore('inventory');
     let send;
     if (existing) {
@@ -657,7 +668,7 @@ function openProductEditor(id) {
       send = { id: existing.id };
       Object.keys(fields).forEach(k => { if (JSON.stringify(fields[k]) !== JSON.stringify(opened[k])) send[k] = fields[k]; });
       if (send.stock !== undefined) send._expectStock = opened.stock;
-      if (existing.imagesAutoPicked) send.imagesAutoPicked = false; // you've now reviewed them
+      if (existing.imagesAutoPicked && qaTouched.has('images') && requested.has('images') && qaValid({...next, verification:fields.verification},'images')) send.imagesAutoPicked = false;
       if (Object.keys(send).length === 1) { m.close(); return showAdminToast('Nothing changed'); }
       Object.assign(record, send); delete record._expectStock;
     } else {
@@ -892,8 +903,8 @@ let lqFilter = { platform: 'facebook', tab: 'topost' };
 const lqOpen = new Set();          // items whose details are open (kept across refreshes)
 const lqPhotoFiles = new Map();    // id → prepared photo files (for one-tap "Save all photos")
 const activeListing = (p, k) => { const l = p.listings && p.listings[k]; return l && l.url && !l.removedAt ? l : null; };
-const listingPhotos = p => [...String(p.internalPhotos || '').split(/[\s,]+/).filter(Boolean), ...imagesOf(p)].filter((u, i, a) => a.indexOf(u) === i).slice(0, 12);
-const lqReady = p => Number(p.stock) > 0 && !p.draft && Number(p.price) > 0 && listingPhotos(p).length > 0;
+const listingPhotos = p => qaUrls(p.internalPhotos).slice(0, 12);
+const lqReady = p => qaReady(p);
 function listingTakeDowns(inv) {
   const out = [];
   (inv || getInventory()).forEach(p => { if (Number(p.stock) <= 0) Object.keys(MARKET).forEach(k => { if (activeListing(p, k)) out.push({ p, platform: k }); }); });
@@ -931,6 +942,7 @@ function renderListings() {
 
   const groups = {
     topost: inv.filter(p => lqReady(p) && !activeListing(p, k)),
+    review: inv.filter(p => Number(p.stock) > 0 && !lqReady(p) && !activeListing(p,k)),
     posted: inv.filter(p => Number(p.stock) > 0 && activeListing(p, k)),
     takedown: inv.filter(p => Number(p.stock) <= 0 && activeListing(p, k)),
   };
@@ -939,15 +951,17 @@ function renderListings() {
     const n = listingTakeDowns(inv).filter(t => t.platform === key).length;
     return `<button type="button" role="tab" class="lq-pf ${key === k ? 'on' : ''}" aria-selected="${key === k}" onclick="setLq('platform','${key}')">${esc(mk.name)}${n ? `<span class="lq-alert" title="${n} sold item${n > 1 ? 's' : ''} still posted">${n}</span>` : ''}</button>`;
   }).join('');
-  document.getElementById('lqTabs').innerHTML = [['topost', 'To post'], ['posted', 'Posted'], ['takedown', 'Take down']].map(([t, label]) =>
+  document.getElementById('lqTabs').innerHTML = [['review', 'Needs verification'], ['topost', 'To post'], ['posted', 'Posted'], ['takedown', 'Take down']].map(([t, label]) =>
     `<button type="button" role="tab" class="inv-tab ${t === lqFilter.tab ? 'on' : ''} ${t === 'takedown' && groups[t].length ? 'warn' : ''}" aria-selected="${t === lqFilter.tab}" onclick="setLq('tab','${t}')">${label}<span>${groups[t].length}</span></button>`).join('');
   document.getElementById('lqSummary').textContent =
     `${m.name}: ${groups.topost.length} to post · ${groups.posted.length} posted` + (groups.takedown.length ? ` · ${groups.takedown.length} sold but still posted` : '') +
-    (notReady ? ` · ${notReady} not ready yet (draft, or no price/photos)` : '');
+    (notReady ? ` · ${notReady} awaiting verification` : '');
 
-  const items = groups[lqFilter.tab].sort((a, b) => String(b.createdAt || b.id).localeCompare(String(a.createdAt || a.id)));
+  if (agentBtn) agentBtn.disabled = lqFilter.tab === 'review' || (lqFilter.tab === 'topost' && !groups.topost.length);
+  lqPhotoFiles.clear(); // Never retain downloads when inventory may have changed.
+  const items = (groups[lqFilter.tab] || groups.review).sort((a, b) => String(b.createdAt || b.id).localeCompare(String(a.createdAt || a.id)));
   if (!items.length) {
-    list.innerHTML = `<div class="lq-empty">${lqFilter.tab === 'topost' ? `Everything that's ready is posted on ${esc(m.short)}.${notReady ? ` ${notReady} item${notReady > 1 ? 's aren’t' : ' isn’t'} ready yet — publish ${notReady > 1 ? 'them' : 'it'} and add a price and photos in Inventory.` : ''}`
+    list.innerHTML = `<div class="lq-empty">${lqFilter.tab === 'review' ? 'No unverified unposted items on this platform.' : lqFilter.tab === 'topost' ? `Everything that's ready is posted on ${esc(m.short)}.${notReady ? ` ${notReady} item${notReady > 1 ? 's aren’t' : ' isn’t'} ready yet — complete the six checks in Needs verification.` : ''}`
       : lqFilter.tab === 'posted' ? `Nothing posted on ${k === 'other' ? 'other sites' : esc(m.short)} yet.`
       : `Nothing to take down on ${k === 'other' ? 'other sites' : esc(m.short)}.${listingTakeDowns(inv).length ? ' Other sites still have some — see the numbers above.' : ''}`}</div>`;
     return;
@@ -959,6 +973,10 @@ function renderListings() {
 
 function listingCard(p, k, prefs) {
   const m = MARKET[k], id = esc(p.id);
+  if (lqFilter.tab === 'review' || (lqFilter.tab === 'posted' && !qaReady(p))) {
+    const live = activeListing(p,k);
+    return `<div class="lq-item qa-item"><div class="qa-item-main"><strong>${esc(p.name)}</strong><small>${esc(p.model || 'Model unknown')} · ${esc(p.condition)} · ${esc(p.storageLocation || 'Location unknown')}</small><p>${6-qaMissing(p).length}/6 confirmed — ${esc(qaMissing(p).map(x=>x[1]).join(', '))}</p>${p.qaReviewNotes?'<p class="hint">'+esc(p.qaReviewNotes)+'</p>':''}</div><button type="button" class="card-btn" onclick="openProductEditor('${id}')">Review item</button>${live?`<a class="card-btn" href="${esc(live.url)}" target="_blank" rel="noopener">Open existing post</a><button type="button" class="card-btn" onclick="markListingRemoved('${id}','${k}')">Mark taken down</button>`:''}</div>`;
+  }
   const t = listingText(p, { business: k === 'craigslist' ? true : !!prefs.business, asIs: !!prefs.asIs });
   const photos = listingPhotos(p);
   const live = p.listings && p.listings[k];
@@ -1009,10 +1027,14 @@ function listingCard(p, k, prefs) {
 async function prepareLqPhotos(id) {
   if (lqPhotoFiles.has(id)) return;
   const p = getStore('inventory').find(x => x.id === id);
+  if (!p || !qaReady(p)) return;
+  const signature = qaSignature(p,'images');
   const btn = () => document.querySelector(`[data-lq-save="${CSS.escape(id)}"]`);
   try {
     const files = await listingPhotoFiles(listingPhotos(p), p);
     if (!files.length) throw new Error('none');
+    const current = getStore('inventory').find(x=>x.id===id);
+    if (!current || !qaReady(current) || qaSignature(current,'images')!==signature) return;
     lqPhotoFiles.set(id, files);
     const b = btn(); if (b) { b.disabled = false; b.querySelector('span').textContent = saveLabel(files.length); }
   } catch (err) {
@@ -1029,6 +1051,8 @@ document.addEventListener('click', async e => {
   if (c && c.closest('#lqList')) { copyText(c.dataset.copyText, `${c.dataset.copyWhat} copied`); return; }
   const b = e.target.closest('[data-lq-save]');
   if (!b) return;
+  const current = getStore('inventory').find(x=>x.id===b.dataset.lqSave);
+  if (!current || !qaReady(current)) return showAdminToast('⚠️ Verify the item before downloading listing photos');
   const files = lqPhotoFiles.get(b.dataset.lqSave);
   if (!files) { lqPhotoFiles.delete(b.dataset.lqSave); return prepareLqPhotos(b.dataset.lqSave); }
   if (navigator.canShare && navigator.canShare({ files })) {
@@ -1056,6 +1080,8 @@ function saveListings(id, mutate, reason) {
   renderListings(); renderDashboard();
 }
 function markListingPosted(id, k) {
+  const p = getStore('inventory').find(x=>x.id===id);
+  if (!p || !qaReady(p)) return showAdminToast('⚠️ Complete verification first');
   const input = document.getElementById('lqurl_' + id);
   const url = (input?.value || '').trim();
   let host = '';
@@ -1095,6 +1121,7 @@ function timeAgo(iso) {
 
 // The page-top button does what fits the tab you're on
 function listingsAgentAction() {
+  if (lqFilter.tab === 'review') return showAdminToast('Complete the item verification checks first');
   if (lqFilter.tab === 'takedown') return copyTakeDownInstructions();
   if (lqFilter.tab === 'posted' && lqFilter.platform !== 'facebook') return checkPostsNow();
   return copyAgentInstructions();
@@ -1304,8 +1331,8 @@ function openListing(id) {
   const p = getStore('inventory').find(x => x.id === id);
   if (!p) return;
   const prefs = JSON.parse(localStorage.getItem('oa_listing_prefs') || '{"business":true,"asIs":true}');
-  // Marketplaces: real photos of the unit first, then website images
-  const photos = [...String(p.internalPhotos || '').split(/[\s,]+/).filter(Boolean), ...imagesOf(p)];
+  if (!qaReady(p)) { showAdminToast('⚠️ Complete all six checks before preparing a listing'); return openProductEditor(id); }
+  const photos = listingPhotos(p);
 
   const m = openAdminModal({
     title: 'Marketplace listing',
