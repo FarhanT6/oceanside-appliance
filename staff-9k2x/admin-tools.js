@@ -216,7 +216,7 @@ function openProductEditor(id) {
     storageLocation: p.storageLocation || '', desc: p.desc || '', specs: p.specs && typeof p.specs === 'object' ? p.specs : {},
     priceResearch: p.priceResearch || null, imageUrl: imagesOf(p).join(', '),
     internalPhotos: String(p.internalPhotos || '').split(/[\s,]+/).filter(Boolean).join(', '),
-    stockPhotos: imagesOf(p).length > 0 && !!p.stockPhotos, draft: !!p.draft,
+    stockPhotos: imagesOf(p).length > 0 && !!p.stockPhotos, draft: !!p.draft, marketplaceReviewed: p.marketplaceReviewed === true, marketplaceConditionNotes: p.marketplaceConditionNotes || '',
   };
   const specsText = Object.entries(p.specs && typeof p.specs === 'object' ? p.specs : {}).map(([k, v]) => `${k}: ${v}`).join('\n');
 
@@ -278,6 +278,8 @@ function openProductEditor(id) {
             <div id="pePriceOut"></div>
           </div>
           <label class="af span2 check show-toggle"><input type="checkbox" id="pe-live" ${p.draft ? '' : 'checked'} /> Show on the website <span class="hint">(unchecked = draft, only visible here)</span></label>
+          <label class="af span2 check show-toggle"><input type="checkbox" id="pe-marketplace" ${opened.marketplaceReviewed ? 'checked' : ''} /> Ready for marketplace posts <span class="hint">(verify identity, condition, actual photos and defects)</span></label>
+          <label class="af span2"><span class="af-label">Marketplace condition notes <span class="hint">required before approval; disclose cosmetic defects, packaging and test status</span></span><textarea id="pe-market-notes" rows="3" placeholder="Describe actual condition and any known defects; note if only the carton was inspected.">${esc(p.marketplaceConditionNotes || '')}</textarea></label>
           <label class="af span2"><span class="af-label">Storage location <span class="hint">staff only</span></span><input id="pe-location" value="${esc(p.storageLocation)}" placeholder="e.g. Unit A, back row" /></label>
           <label class="af span2"><span class="af-label">Description</span><textarea id="pe-desc" rows="4" placeholder="Size, color, features, any cosmetic marks…">${esc(p.desc)}</textarea></label>
           <label class="af span2"><span class="af-label">Specs <span class="hint">one per line, like “Capacity: 4.5 cu ft”</span></span><textarea id="pe-specs" rows="3" placeholder="Width: 30 in&#10;Color: Stainless">${esc(specsText)}</textarea></label>
@@ -647,7 +649,10 @@ function openProductEditor(id) {
       internalPhotos: photos.join(', '),
       stockPhotos: web.length > 0 && m.$('#pe-stocklabel').checked,
       draft: !m.$('#pe-live').checked,
+      marketplaceReviewed: m.$('#pe-marketplace').checked,
+      marketplaceConditionNotes: val('#pe-market-notes'),
     };
+    if (fields.marketplaceReviewed && (!fields.marketplaceConditionNotes.trim() || !photos.length)) return showAdminToast('Add condition notes and actual photos before approving marketplace posts');
     const inv = getStore('inventory');
     let send;
     if (existing) {
@@ -657,7 +662,9 @@ function openProductEditor(id) {
       send = { id: existing.id };
       Object.keys(fields).forEach(k => { if (JSON.stringify(fields[k]) !== JSON.stringify(opened[k])) send[k] = fields[k]; });
       if (send.stock !== undefined) send._expectStock = opened.stock;
-      if (existing.imagesAutoPicked) send.imagesAutoPicked = false; // you've now reviewed them
+      // An unrelated save is not evidence that stock images were checked.
+      if (send.imageUrl !== undefined) send.imagesAutoPicked = false;
+      if ((send.name !== undefined || send.brand !== undefined || send.model !== undefined || send.category !== undefined || send.condition !== undefined || send.internalPhotos !== undefined || send.marketplaceConditionNotes !== undefined) && send.marketplaceReviewed === undefined) send.marketplaceReviewed = false;
       if (Object.keys(send).length === 1) { m.close(); return showAdminToast('Nothing changed'); }
       Object.assign(record, send); delete record._expectStock;
     } else {
@@ -668,6 +675,7 @@ function openProductEditor(id) {
     syncStorefront();
     renderInventory();
     renderDashboard();
+    if (document.querySelector('.sidebar-link.active')?.dataset.tab === 'listings') renderListings();
     saveRemote('inventory', [send], 'Edit product');
     m.close();
     showAdminToast(existing ? `✅ ${name} saved` : `✅ ${name} added`);
@@ -854,7 +862,7 @@ const MARKET = {
   },
   offerup: {
     name: 'OfferUp', short: 'OfferUp', post: 'https://offerup.com/', publish: 'Post',
-    domain: /(^|\.)offerup\.com$/, category: 'Home & garden › Appliances',
+    domain: /(^|\.)offerup\.com$|(^|\.)offerup\.co$/, category: 'Home & garden › Appliances',
     tips: 'Use "Post an item" (or "Sell"). Choose local pickup only — no shipping. Location: Oceanside, CA 92054.',
     condition: c => /^new/.test(c) && !/open/.test(c) ? 'New' : /open/.test(c) ? 'Open box' : /part/.test(c) ? 'For parts' : 'Used (normal wear)',
     todo: 'mark it sold on OfferUp (or archive it)',
@@ -890,10 +898,13 @@ const siteLabel = (k, l) => k === 'other' ? (l && l.site) || 'Other site' : MARK
 const siteFromHost = host => { const h = host.replace(/^www\.|^m\./, '').split('.'); const n = h.length > 2 && h[h.length - 2].length <= 3 ? h[h.length - 3] : h[h.length - 2] || host; return n.charAt(0).toUpperCase() + n.slice(1); };
 let lqFilter = { platform: 'facebook', tab: 'topost' };
 const lqOpen = new Set();          // items whose details are open (kept across refreshes)
-const lqPhotoFiles = new Map();    // id → prepared photo files (for one-tap "Save all photos")
+const lqPhotoFiles = new Map();    // product + current photo URLs → prepared photo files (for one-tap "Save all photos")
 const activeListing = (p, k) => { const l = p.listings && p.listings[k]; return l && l.url && !l.removedAt ? l : null; };
-const listingPhotos = p => [...String(p.internalPhotos || '').split(/[\s,]+/).filter(Boolean), ...imagesOf(p)].filter((u, i, a) => a.indexOf(u) === i).slice(0, 12);
-const lqReady = p => Number(p.stock) > 0 && !p.draft && Number(p.price) > 0 && listingPhotos(p).length > 0;
+// Use actual unit photos for marketplaces, not website stock images.
+const listingPhotos = p => [...new Set(String(p?.internalPhotos || '').split(/[\s,]+/).filter(Boolean))].slice(0, 12);
+const listingPrice = (p, platform) => platform === 'craigslist' ? '' : (Number(p.price) > 0 ? String(Math.round(Number(p.price))) : '');
+const lqReady = (p, platform) => Number(p.stock) > 0 && p.marketplaceReviewed === true && !!String(p.marketplaceConditionNotes || '').trim() && (platform === 'craigslist' || !!listingPrice(p, platform)) && listingPhotos(p).length > 0;
+const lqPhotoKey = p => JSON.stringify([p?.id, listingPhotos(p)]);
 function listingTakeDowns(inv) {
   const out = [];
   (inv || getInventory()).forEach(p => { if (Number(p.stock) <= 0) Object.keys(MARKET).forEach(k => { if (activeListing(p, k)) out.push({ p, platform: k }); }); });
@@ -930,16 +941,17 @@ function renderListings() {
     : lqFilter.tab === 'posted' && k !== 'facebook' ? `${ic('refresh')} Check if they're still up` : `${ic('sparkles')} Copy instructions for Claude`;
 
   const groups = {
-    topost: inv.filter(p => lqReady(p) && !activeListing(p, k)),
+    topost: inv.filter(p => lqReady(p, k) && !activeListing(p, k)),
+    review: inv.filter(p => Number(p.stock) > 0 && !lqReady(p, k) && !activeListing(p, k)),
     posted: inv.filter(p => Number(p.stock) > 0 && activeListing(p, k)),
     takedown: inv.filter(p => Number(p.stock) <= 0 && activeListing(p, k)),
   };
-  const notReady = inv.filter(p => Number(p.stock) > 0 && !lqReady(p) && !activeListing(p, k)).length;
+  const notReady = groups.review.length;
   document.getElementById('lqPlatforms').innerHTML = Object.entries(MARKET).map(([key, mk]) => {
     const n = listingTakeDowns(inv).filter(t => t.platform === key).length;
     return `<button type="button" role="tab" class="lq-pf ${key === k ? 'on' : ''}" aria-selected="${key === k}" onclick="setLq('platform','${key}')">${esc(mk.name)}${n ? `<span class="lq-alert" title="${n} sold item${n > 1 ? 's' : ''} still posted">${n}</span>` : ''}</button>`;
   }).join('');
-  document.getElementById('lqTabs').innerHTML = [['topost', 'To post'], ['posted', 'Posted'], ['takedown', 'Take down']].map(([t, label]) =>
+  document.getElementById('lqTabs').innerHTML = [['topost', 'To post'], ['review', 'Needs review'], ['posted', 'Posted'], ['takedown', 'Take down']].map(([t, label]) =>
     `<button type="button" role="tab" class="inv-tab ${t === lqFilter.tab ? 'on' : ''} ${t === 'takedown' && groups[t].length ? 'warn' : ''}" aria-selected="${t === lqFilter.tab}" onclick="setLq('tab','${t}')">${label}<span>${groups[t].length}</span></button>`).join('');
   document.getElementById('lqSummary').textContent =
     `${m.name}: ${groups.topost.length} to post · ${groups.posted.length} posted` + (groups.takedown.length ? ` · ${groups.takedown.length} sold but still posted` : '') +
@@ -947,8 +959,8 @@ function renderListings() {
 
   const items = groups[lqFilter.tab].sort((a, b) => String(b.createdAt || b.id).localeCompare(String(a.createdAt || a.id)));
   if (!items.length) {
-    list.innerHTML = `<div class="lq-empty">${lqFilter.tab === 'topost' ? `Everything that's ready is posted on ${esc(m.short)}.${notReady ? ` ${notReady} item${notReady > 1 ? 's aren’t' : ' isn’t'} ready yet — publish ${notReady > 1 ? 'them' : 'it'} and add a price and photos in Inventory.` : ''}`
-      : lqFilter.tab === 'posted' ? `Nothing posted on ${k === 'other' ? 'other sites' : esc(m.short)} yet.`
+    list.innerHTML = `<div class="lq-empty">${lqFilter.tab === 'topost' ? `Everything that's ready is posted on ${esc(m.short)}.${notReady ? ` ${notReady} item${notReady > 1 ? 's aren’t' : ' isn’t'} ready yet — see Needs review to check identity, actual photos and marketplace pricing.` : ''}`
+      : lqFilter.tab === 'review' ? 'No items awaiting marketplace review.' : lqFilter.tab === 'posted' ? `Nothing posted on ${k === 'other' ? 'other sites' : esc(m.short)} yet.`
       : `Nothing to take down on ${k === 'other' ? 'other sites' : esc(m.short)}.${listingTakeDowns(inv).length ? ' Other sites still have some — see the numbers above.' : ''}`}</div>`;
     return;
   }
@@ -959,12 +971,13 @@ function renderListings() {
 
 function listingCard(p, k, prefs) {
   const m = MARKET[k], id = esc(p.id);
-  const t = listingText(p, { business: k === 'craigslist' ? true : !!prefs.business, asIs: !!prefs.asIs });
+  const t = listingText(p, { platform: k, business: k === 'craigslist' ? true : !!prefs.business, asIs: !!prefs.asIs });
+  const price = listingPrice(p, k);
   const photos = listingPhotos(p);
   const live = p.listings && p.listings[k];
   const cond = m.condition(String(p.condition || '').toLowerCase());
   const field = (label, value, copy, cls = '') => `<div class="lq-f ${cls}"><dt>${label}</dt><dd><span class="lq-v">${value}</span>${copy ? `<button type="button" class="link-btn" data-copy-text="${esc(copy)}" data-copy-what="${label}">${ic('copy')} Copy</button>` : ''}</dd></div>`;
-  const ready = lqPhotoFiles.get(p.id);
+  const ready = lqPhotoFiles.get(lqPhotoKey(p));
   let actions, note = '';
   if (lqFilter.tab === 'topost') {
     const prev = p.listings && p.listings[k];
@@ -972,6 +985,8 @@ function listingCard(p, k, prefs) {
     actions = `${m.post ? `<a class="card-btn" href="${m.post}" target="_blank" rel="noopener">${ic('external')} Open ${esc(m.short)}</a>` : ''}
       <label class="lq-urlbox"><span class="sr-only">Paste the ${esc(m.short)} listing link</span><input type="url" class="lq-url" id="lqurl_${id}" placeholder="${k === 'other' ? 'Paste the listing link from any site' : `Paste the ${esc(m.short)} listing link`}" /></label>
       <button type="button" class="card-btn primary" onclick="markListingPosted('${id}','${k}')">${ic('check')} Mark posted</button>`;
+  } else if (lqFilter.tab === 'review') {
+    actions = `<span class="hint">Check identity, condition and actual photos before marking ready.</span><button type="button" class="card-btn" onclick="openProductEditor('${id}')">Review item</button>`;
   } else if (lqFilter.tab === 'posted') {
     actions = `<a class="card-btn" href="${esc(live.url)}" target="_blank" rel="noopener">${ic('external')} Open ${k === 'other' ? esc(siteLabel(k, live)) + ' post' : 'post'}</a>
       <span class="hint">Posted ${formatDate(live.at)} · ${checkLabel(k, live)}</span><span style="flex:1"></span>
@@ -984,14 +999,14 @@ function listingCard(p, k, prefs) {
   return `<details class="lq-item" data-id="${id}" ${lqOpen.has(p.id) ? 'open' : ''}>
     <summary>
       <span class="lq-thumb">${photos[0] ? `<img src="${esc(photos[0])}" alt="" loading="lazy" />` : ic('camera')}</span>
-      <span class="lq-head"><strong>${esc(t.title)}</strong><small>${live && live.url && k === 'other' && lqFilter.tab !== 'topost' ? esc(siteLabel(k, live)) + ' · ' : ''}$${esc(Number(p.price).toLocaleString())} · ${esc(cond)}${p.storageLocation ? ' · ' + esc(p.storageLocation) : ''} · ${photos.length} photo${photos.length === 1 ? '' : 's'}</small></span>
+      <span class="lq-head"><strong>${esc(t.title)}</strong><small>${live && live.url && k === 'other' && lqFilter.tab !== 'topost' ? esc(siteLabel(k, live)) + ' · ' : ''}${price ? '$' + esc(Number(price).toLocaleString()) : 'Inquire for price'} · ${esc(cond)}${p.storageLocation ? ' · ' + esc(p.storageLocation) : ''} · ${photos.length} photo${photos.length === 1 ? '' : 's'}</small></span>
       ${lqFilter.tab === 'posted' && live && live.goneHits ? `<span class="lq-flag" title="The link didn't open last time — checking again">Checking…</span>` : ''}
       <span class="lq-chev">${ic('chevron-right')}</span>
     </summary>
     <div class="lq-body">
       <dl class="lq-fields">
         ${field('Title', esc(t.title), t.title, 'wide')}
-        ${field('Price', '$' + esc(Number(p.price).toLocaleString()), String(Math.round(Number(p.price))))}
+        ${field('Price', price ? '$' + esc(Number(price).toLocaleString()) : k === 'craigslist' ? 'Leave blank — inquire for price' : 'Set a real asking price', price)}
         ${field('Category', esc(m.category))}
         ${field('Condition', esc(cond))}
         ${field('Location', 'Oceanside, CA 92054')}
@@ -1007,13 +1022,15 @@ function listingCard(p, k, prefs) {
 }
 
 async function prepareLqPhotos(id) {
-  if (lqPhotoFiles.has(id)) return;
   const p = getStore('inventory').find(x => x.id === id);
+  if (!p) return;
+  const key = lqPhotoKey(p);
+  if (lqPhotoFiles.has(key)) return;
   const btn = () => document.querySelector(`[data-lq-save="${CSS.escape(id)}"]`);
   try {
     const files = await listingPhotoFiles(listingPhotos(p), p);
     if (!files.length) throw new Error('none');
-    lqPhotoFiles.set(id, files);
+    lqPhotoFiles.set(key, files);
     const b = btn(); if (b) { b.disabled = false; b.querySelector('span').textContent = saveLabel(files.length); }
   } catch (err) {
     const b = btn(); if (b) { b.disabled = false; b.querySelector('span').textContent = /Unknown request/i.test(err.message || '') ? 'Deploy the latest Apps Script first' : 'Try again'; }
@@ -1029,8 +1046,11 @@ document.addEventListener('click', async e => {
   if (c && c.closest('#lqList')) { copyText(c.dataset.copyText, `${c.dataset.copyWhat} copied`); return; }
   const b = e.target.closest('[data-lq-save]');
   if (!b) return;
-  const files = lqPhotoFiles.get(b.dataset.lqSave);
-  if (!files) { lqPhotoFiles.delete(b.dataset.lqSave); return prepareLqPhotos(b.dataset.lqSave); }
+  const p = getStore('inventory').find(x => x.id === b.dataset.lqSave);
+  if (!p) return;
+  const key = lqPhotoKey(p);
+  const files = lqPhotoFiles.get(key);
+  if (!files) return prepareLqPhotos(b.dataset.lqSave);
   if (navigator.canShare && navigator.canShare({ files })) {
     try { await navigator.share({ files }); } catch (err) { if (err.name !== 'AbortError') showAdminToast('⚠️ ' + err.message); }
     return;
@@ -1177,7 +1197,7 @@ That page (my staff portal) shows every appliance still to post${k === 'other' ?
 
 Post up to 5 items this time, starting from the top. For each item:
 1. Open ${start} in a new tab${k === 'other' ? ' and start a new listing (an item for sale)' : ''}.
-2. Fill in the form with the item's details exactly as shown on the staff page. Don't change the price and don't add anything that isn't in the description. ${m.tips} If a dropdown doesn't have the exact wording, pick the closest option.
+2. Fill in the form with the item's details exactly as shown on the staff page. If the price says leave blank, leave it blank where permitted; never use a misleading placeholder. Check model, actual photos and condition before posting. ${m.tips} If a dropdown doesn't have the exact wording, pick the closest option.
 3. Photos: add the item's photos in the order shown ("Save all photos" on the item downloads them to this computer). If you can't attach the photos yourself, stop and ask me to add them, then carry on.
 4. Before you click the final "${m.publish}" button, stop and show me the filled-in listing. Only publish after I reply "OK".
 5. Once it's published, copy the new listing's link. Back on the staff page, paste it into the "Paste the … listing link" box on that item and click "Mark posted".
@@ -1267,51 +1287,52 @@ async function listingPhotoFiles(urls, p) {
 }
 
 // ─── Marketplace listing (OfferUp / Facebook / Craigslist) ───
-function listingText(p, { business, asIs }) {
-  const compare = Math.max(Number(p.msrp) || 0, Number(p.refPrice) || 0);
-  // Same clean specs as the website: no repeats, no box labels/dates, no "(per prefix)" notes
-  const junk = /^(model|model ?(no|number|#)\.?|condition|packaging|package|box.*|carton.*|.*\bdate\b.*|serial.*|manufactur.*|mfg.*|.*\blabel\b.*|sticker.*|sku|upc|barcode)$/i;
-  const specs = Object.entries(p.specs && typeof p.specs === 'object' ? p.specs : {})
-    .map(([k, v]) => [String(k).trim(), String(v ?? '').trim().replace(/\s*\((?:per|based on|from|according to|inferred|likely|probably|see)\b[^)]*\)\s*$/i, '')])
-    .filter(([k, v]) => k && v && !junk.test(k));
-  const cond = String(p.condition || '').toLowerCase();
-  const simpleCond = !cond ? '' : cond.startsWith('new') ? 'New' : cond.includes('part') ? 'For parts' : 'Used';
-  const name = String(p.name || '');
-  const brand = String(p.brand || '');
-  const withBrand = brand && !name.toLowerCase().startsWith(brand.toLowerCase()) ? `${brand} ${name}` : name;
-  const title = `${String(p.condition || '').startsWith('New') ? 'New ' : ''}${withBrand}`.replace(/\s+/g, ' ').slice(0, 90);
+function listingText(p, { platform = 'other', business = false, asIs = false } = {}) {
+  // Fresh marketplace copy from structured product facts, not website prose.
+  const cond = String(p.condition || '');
+  const brand = String(p.brand || '').trim();
+  const name = String(p.name || 'Appliance').trim();
+  const model = String(p.model || '').trim();
+  const knownBrand = brand && !/^unknown$/i.test(brand);
+  const withBrand = knownBrand && !name.toLowerCase().startsWith(brand.toLowerCase()) ? brand + ' ' + name : name;
+  const title = ((/^new/i.test(cond) && !/^new\b/i.test(withBrand) ? 'NEW ' : '') + withBrand + (model && !withBrand.toLowerCase().includes(model.toLowerCase()) ? ' – ' + model : '')).replace(/\s+/g, ' ').slice(0, 90);
+  const excluded = /model|serial|barcode|\bupc\b|\bsku\b|pnc|carton|packag|\bbox\b|date|manufactur|origin|made in|weight|retail|item #|label/i;
+  const uncertain = /\b(?:per (?:box|label|model|prefix)|approx\.?|inferred|likely|probably|partially|appears|could not|unconfirmed)\b/i;
+  const features = Object.entries(p.specs && typeof p.specs === 'object' ? p.specs : {})
+    .map(([key, value]) => [String(key).trim(), String(value ?? '').trim()])
+    .filter(([key, value]) => key && value && !excluded.test(key) && !uncertain.test(value))
+    .slice(0, 8);
+  const price = listingPrice(p, platform);
   const lines = [
-    `${p.name}`,
-    [p.brand, p.model ? `Model ${p.model}` : ''].filter(Boolean).join(' · '),
-    simpleCond ? `Condition: ${simpleCond}` : '',
-    compare > p.price ? `Price: $${Number(p.price).toLocaleString()} (retail $${compare.toLocaleString()})` : `Price: $${Number(p.price).toLocaleString()}`,
+    withBrand,
+    knownBrand ? 'Brand: ' + brand : '',
+    model ? 'Model: ' + model : '',
+    cond ? 'Condition: ' + cond : '',
+    price ? 'Price: $' + Number(price).toLocaleString() + ' (negotiable)' : 'Price: Please inquire',
     '',
-    p.desc || '',
-    specs.length ? '' : null,
-    ...specs.map(([k, v]) => `• ${k}: ${v}`),
+    ...(features.length ? ['Features:', ...features.map(([key, value]) => '• ' + key + ': ' + value)] : []),
     '',
-    business
-      ? `Available at Oceanside Appliance — locally owned since 1996.\n📍 1016 S Tremont St, Oceanside\n📞 (760) 754-8200\nMore photos: ${productUrl(p.id)}`
-      : 'Pickup in Oceanside. Message me with any questions.',
-    'Delivery available — ask for a quote.',
+    p.marketplaceConditionNotes ? 'Condition details: ' + String(p.marketplaceConditionNotes).trim() : '',
+    listingPhotos(p).length ? 'Actual unit or packaging photos included. Message for availability.' : 'Actual photos required before posting.',
+    business && platform !== 'offerup' ? 'Available at Oceanside Appliance.\n1016 S Tremont St, Oceanside, CA\n(760) 754-8200' : 'Available in Oceanside, CA.',
+    business && platform !== 'offerup' && !p.draft ? 'More details: ' + productUrl(p.id) : '',
     asIs ? 'Sold as-is.' : '',
-  ].filter(l => l !== null);
-  const body = lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
-  return { title, body };
+  ];
+  return { title, body: lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() };
 }
 
 function openListing(id) {
   const p = getStore('inventory').find(x => x.id === id);
   if (!p) return;
   const prefs = JSON.parse(localStorage.getItem('oa_listing_prefs') || '{"business":true,"asIs":true}');
-  // Marketplaces: real photos of the unit first, then website images
-  const photos = [...String(p.internalPhotos || '').split(/[\s,]+/).filter(Boolean), ...imagesOf(p)];
+  // Marketplaces: actual unit photos only
+  const photos = listingPhotos(p);
 
   const m = openAdminModal({
     title: 'Marketplace listing',
     size: 'wide',
     body: `
-      <p class="am-lead">Ready-to-paste text for OfferUp, Facebook Marketplace and Craigslist. Set the price to <strong>$${esc(Number(p.price).toLocaleString())}</strong> and category on the site itself.</p>
+      <p class="am-lead">Ready-to-paste text and actual unit photos. Use a genuine numeric asking price on OfferUp and leave the price blank on Craigslist where allowed. Review condition details before posting.</p>
       <div class="toggle-row">
         <label class="toggle"><input type="checkbox" id="lsBiz" ${prefs.business ? 'checked' : ''} /><span></span>Include business name, address &amp; link</label>
         <label class="toggle"><input type="checkbox" id="lsAsIs" ${prefs.asIs ? 'checked' : ''} /><span></span>Add “Sold as-is”</label>
@@ -1320,7 +1341,7 @@ function openListing(id) {
       <input id="lsTitle" class="ls-field" />
       <div class="af-label">Description <button type="button" class="link-btn" data-copy="body">${ic('copy')} Copy</button></div>
       <textarea id="lsBody" class="ls-field" rows="12"></textarea>
-      <div class="af-label">Photos ${photos.length ? `<span class="hint">${photos.length} photo${photos.length > 1 ? 's' : ''} · real photos of the unit first</span>` : ''}</div>
+      <div class="af-label">Photos ${photos.length ? `<span class="hint">${photos.length} photo${photos.length > 1 ? 's' : ''} · actual unit photos only</span>` : ''}</div>
       ${photos.length ? `<div class="ls-save"><button type="button" class="card-btn primary" id="lsSavePhotos" disabled>${ic('download')} <span>Getting photos ready…</span></button>
         <span class="hint" id="lsSaveHint">On a phone this opens the share sheet — choose <strong>Save ${photos.length > 1 ? `${photos.length} Images` : 'Image'}</strong>, or send them straight to the Facebook or OfferUp app.</span></div>` : ''}
       ${photos.length
