@@ -17,7 +17,7 @@ function qaSignature(p, key) {
   const signatures = {
     model: [...identity, actual],
     images: [...identity, web, actual, !!p.stockPhotos, !!p.imagesAutoPicked],
-    details: [...identity, qaStr(p.name), qaStr(p.category), qaStr(p.desc), qaSpecs(p)],
+    details: [...identity, qaStr(p.name), qaStr(p.category), qaStr(p.condition), qaStr(p.desc), qaSpecs(p)],
     condition: [...identity, qaStr(p.condition), actual, qaStr(p.qaInspectionNotes)],
     availability: [...identity, Number(p.stock), qaStr(p.storageLocation)],
     pricing: [...identity, qaStr(p.condition), Number(p.price), Number(p.msrp)||0, Number(p.refPrice)||0],
@@ -29,7 +29,7 @@ function qaEligible(p,key) {
   if (!identity) return false;
   switch (key) {
     case 'model': return qaUrls(p.internalPhotos).length > 0;
-    case 'images': return qaUrls(p.imageUrl).length > 0 && qaUrls(p.internalPhotos).length > 0 && !p.imagesAutoPicked;
+    case 'images': return qaUrls(p.imageUrl).length > 0 && qaUrls(p.internalPhotos).length > 0 && !p.imagesAutoPicked && (!!p.stockPhotos || qaUrls(p.imageUrl).every(u => qaUrls(p.internalPhotos).includes(u)));
     case 'details': return !!qaStr(p.name) && !!qaStr(p.category) && !!qaStr(p.desc);
     case 'condition': return /^(New|New \(Open Box\)|Used - (Excellent|Good|Fair)|For Parts)$/.test(qaStr(p.condition)) && !!qaStr(p.qaInspectionNotes);
     case 'availability': return Number.isInteger(Number(p.stock)) && Number(p.stock)>0 && !!qaStr(p.storageLocation);

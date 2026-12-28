@@ -11,6 +11,9 @@ for (const [field,value,key] of [['model','Other','model'],['imageUrl','https://
 }
 assert(qaReady({...p,specs:{Finish:'Matte black',Width:'30 in'}}));
 assert(!qaReady({...p,model:'unknown'}));
+assert(!qaReady({...p,stockPhotos:false}));
+assert(!qaValid({...p,condition:'New (Open Box)'},'details'));
+assert(!qaValid({...p,condition:'New (Open Box)'},'pricing'));
 assert(!qaReady({...p,price:0}));
 assert(!qaReady({...p,internalPhotos:''}));
 assert(!qaReady({...p,imageUrl:''}));

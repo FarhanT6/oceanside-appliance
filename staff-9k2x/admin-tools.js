@@ -574,7 +574,7 @@ function openProductEditor(id) {
   m.$('#peGoogle').addEventListener('click', () => {
     const model = m.$('#pe-model').value.trim(), brand = m.$('#pe-brand').value.trim(), name = m.$('#pe-name').value.trim();
     const q = model ? `"${model}"${brand ? ' ' + brand : ''}` : name;
-    if (!q) return showAdminToast('⚠️ Enter the model number or name first');
+    if (!model) return showAdminToast('⚠️ Enter the exact model number from the label first');
     window.open('https://www.google.com/search?q=' + encodeURIComponent(q), '_blank', 'noopener');
   });
   // Upload images saved from the web (e.g. to the phone's photo library)
@@ -959,7 +959,8 @@ function renderListings() {
 
   if (agentBtn) agentBtn.disabled = lqFilter.tab === 'review' || (lqFilter.tab === 'topost' && !groups.topost.length);
   lqPhotoFiles.clear(); // Never retain downloads when inventory may have changed.
-  const items = (groups[lqFilter.tab] || groups.review).sort((a, b) => String(b.createdAt || b.id).localeCompare(String(a.createdAt || a.id)));
+  const qaRank = p => ({URGENT: 0, REVIEW: 1, ROUTINE: 2}[p.qaPriority] ?? 3);
+  const items = (groups[lqFilter.tab] || groups.review).sort((a, b) => (lqFilter.tab === 'review' ? qaRank(a)-qaRank(b) : 0) || String(b.createdAt || b.id).localeCompare(String(a.createdAt || a.id)));
   if (!items.length) {
     list.innerHTML = `<div class="lq-empty">${lqFilter.tab === 'review' ? 'No unverified unposted items on this platform.' : lqFilter.tab === 'topost' ? `Everything that's ready is posted on ${esc(m.short)}.${notReady ? ` ${notReady} item${notReady > 1 ? 's aren’t' : ' isn’t'} ready yet — complete the six checks in Needs verification.` : ''}`
       : lqFilter.tab === 'posted' ? `Nothing posted on ${k === 'other' ? 'other sites' : esc(m.short)} yet.`
@@ -1301,12 +1302,13 @@ function listingText(p, { business, asIs }) {
   const specs = Object.entries(p.specs && typeof p.specs === 'object' ? p.specs : {})
     .map(([k, v]) => [String(k).trim(), String(v ?? '').trim().replace(/\s*\((?:per|based on|from|according to|inferred|likely|probably|see)\b[^)]*\)\s*$/i, '')])
     .filter(([k, v]) => k && v && !junk.test(k));
-  const cond = String(p.condition || '').toLowerCase();
-  const simpleCond = !cond ? '' : cond.startsWith('new') ? 'New' : cond.includes('part') ? 'For parts' : 'Used';
+  const simpleCond = String(p.condition || '').trim();
   const name = String(p.name || '');
   const brand = String(p.brand || '');
   const withBrand = brand && !name.toLowerCase().startsWith(brand.toLowerCase()) ? `${brand} ${name}` : name;
-  const title = `${String(p.condition || '').startsWith('New') ? 'New ' : ''}${withBrand}`.replace(/\s+/g, ' ').slice(0, 90);
+  const prefix = simpleCond === 'New (Open Box)' ? 'Open Box ' : simpleCond === 'New' ? 'New ' : simpleCond === 'For Parts' ? 'For Parts ' : '';
+  const cleanName = withBrand.replace(/^\s*(?:new in box|new open box|open box|new|used|for parts)\s*[-–—:]?\s+/i, '').replace(/\s*\((?:new in box|new open box|new|open box|used|for parts)\)\s*$/i, '');
+  const title = `${prefix}${cleanName}`.replace(/\s+/g, ' ').slice(0, 90);
   const lines = [
     `${p.name}`,
     [p.brand, p.model ? `Model ${p.model}` : ''].filter(Boolean).join(' · '),
@@ -1347,7 +1349,7 @@ function openListing(id) {
       <input id="lsTitle" class="ls-field" />
       <div class="af-label">Description <button type="button" class="link-btn" data-copy="body">${ic('copy')} Copy</button></div>
       <textarea id="lsBody" class="ls-field" rows="12"></textarea>
-      <div class="af-label">Photos ${photos.length ? `<span class="hint">${photos.length} photo${photos.length > 1 ? 's' : ''} · real photos of the unit first</span>` : ''}</div>
+      <div class="af-label">Photos ${photos.length ? `<span class="hint">${photos.length} photo${photos.length > 1 ? 's' : ''} · actual-unit photos only</span>` : ''}</div>
       ${photos.length ? `<div class="ls-save"><button type="button" class="card-btn primary" id="lsSavePhotos" disabled>${ic('download')} <span>Getting photos ready…</span></button>
         <span class="hint" id="lsSaveHint">On a phone this opens the share sheet — choose <strong>Save ${photos.length > 1 ? `${photos.length} Images` : 'Image'}</strong>, or send them straight to the Facebook or OfferUp app.</span></div>` : ''}
       ${photos.length
