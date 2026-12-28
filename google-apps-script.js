@@ -1072,7 +1072,7 @@ function extractPageImages(html, pageUrl) {
 function findProductImages(p, refs, diag) {
   diag = diag || {};
   const brand = clean(p.brand, 60), model = clean(p.model, 60), name = clean(p.name, 150), desc = clean(p.desc, 400);
-  if (!model && !name) throw new Error('Add a model number or product name first.');
+  if (!model) throw new Error('Add a verified model number before searching for stock images.');
 
   // 1. Search for product pages
   const messages = [{ role: 'user', content:
@@ -1174,6 +1174,23 @@ function markAttempt(id, fields) {
 }
 
 // Finds and saves website images for one product. Returns the fields to update.
+// Automatic acceptance requires an exact model in the source path as well as visual agreement.
+// Engineering suffix variants are deliberately left for staff review rather than guessed.
+function exactModelInSource(model, url) {
+  const normalize = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const m = normalize(model);
+  if (m.length < 5) return false;
+  const path = String(url || '').replace(/^https?:\/\/[^/]+/i, '').split(/[?#]/)[0];
+  const chunks = path.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+  for (let i = 0; i < chunks.length; i++) {
+    let joined = '';
+    for (let j = i; j < chunks.length && joined.length < m.length; j++) {
+      joined += chunks[j];
+      if (joined === m) return true;
+    }
+  }
+  return false;
+}
 function autoImagesFor(p) {
   const update = { id: p.id, imageSearchAt: new Date().toISOString(), imageSearchTries: (Number(p.imageSearchTries) || 0) + 1 };
   markAttempt(p.id, { imageSearchAt: update.imageSearchAt, imageSearchTries: update.imageSearchTries });
@@ -1181,7 +1198,7 @@ function autoImagesFor(p) {
     const refs = String(p.internalPhotos || '').split(/[\s,]+/).filter(Boolean);
     const diag = {};
     const picks = findProductImages(p, refs, diag)
-      .filter(c => (c.sameModel === 'yes' || c.sameModel === 'likely') && c.colorMatches !== 'no' && c.clean)
+      .filter(c => c.sameModel === 'yes' && c.colorMatches === 'yes' && c.clean && exactModelInSource(p.model, c.pageUrl))
       .slice(0, 3);
     const results = picks.map(c => ({ c: c, r: importImageFromUrl(c.imageUrl, p.model || p.name) })).filter(x => x.r.success);
     if (results.length) {
@@ -1209,7 +1226,7 @@ function autoFindImages() {
   if (!PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY')) return;
   const now = Date.now(), more = timeBudget(3.5 * 60 * 1000);
   readCollection('inventory')
-    .filter(p => !String(p.imageUrl || '').trim() && (p.model || p.name) && (Number(p.stock) || 0) > 0)
+    .filter(p => !String(p.imageUrl || '').trim() && String(p.model || '').trim() && (Number(p.stock) || 0) > 0)
     .filter(p => !p.imageSearchAt || ((Number(p.imageSearchTries) || 1) < 3 && now - new Date(p.imageSearchAt).getTime() > 6 * 3600000))
     .slice(0, 3)
     .forEach(p => { if (more()) autoImagesFor(p); });
