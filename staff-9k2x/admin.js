@@ -182,6 +182,7 @@ function showTab(tabName) {
   const titles = { dashboard: 'Today', sales: 'Sales', repairs: 'Repairs', inventory: 'Inventory', listings: 'Listings', ledger: 'Ledger' };
   document.getElementById('pageTitle').textContent = titles[tabName] || tabName;
 
+  if (tabName !== 'listings') history.replaceState(null, '', '#' + tabName);
   renderTab(tabName);
 }
 
@@ -1068,9 +1069,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
   document.getElementById('sheetsStatus')?.addEventListener('click', openSheetsModal);
 
-  // Links like …/staff-9k2x/#listings/facebook open that page directly (used by the Claude instructions)
-  const route = location.hash.slice(1).split('/');
-  if (route[0] === 'listings') { if (MARKET[route[1]]) lqFilter.platform = route[1]; if (['topost', 'posted', 'takedown'].includes(route[2])) lqFilter.tab = route[2]; showTab('listings'); }
+  // Restore every valid staff tab from a bookmark, not only Listings.
+  function restoreRoute() {
+    const route = location.hash.slice(1).split('/');
+    if (route[0] === 'listings') {
+      if (MARKET[route[1]]) lqFilter.platform = route[1];
+      if (['topost', 'review', 'posted', 'takedown'].includes(route[2])) lqFilter.tab = route[2];
+      showTab('listings');
+    } else if (['dashboard', 'sales', 'repairs', 'inventory', 'ledger'].includes(route[0])) showTab(route[0]);
+  }
+  restoreRoute();
+  window.addEventListener('hashchange', restoreRoute);
 
   if (!getAdminKey()) {
     setSheetsState('nokey');

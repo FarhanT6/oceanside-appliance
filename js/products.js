@@ -43,12 +43,13 @@ function setProducts(list, state) {
 let deepLinksHandled = false;
 function handleDeepLinks() {
   if (deepLinksHandled) return;
-  deepLinksHandled = true;
   const params = new URLSearchParams(location.search);
   const view = params.get('view'), product = params.get('product');
   if (view && getProduct(view)) openViewModal(view);
   else if (product && getProduct(product)) openModal(product);
   else if (location.hash === '#cart' && typeof openCart === 'function') openCart();
+  else if (view || product) return; // A cache miss must not discard a valid link before the fresh catalog arrives.
+  deepLinksHandled = true;
   if (view || product || location.hash === '#cart') history.replaceState(null, '', location.pathname + (location.hash === '#cart' ? '' : location.hash));
 }
 
