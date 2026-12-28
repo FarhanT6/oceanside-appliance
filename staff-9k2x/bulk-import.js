@@ -238,7 +238,7 @@ function openBulkImport() {
       const { pricing: r } = await apiPost('admin_ai_price', { product: { ...g.f } });
       if (r.suggestedPrice && !g.edited.has('price')) g.f.price = Math.round(r.suggestedPrice);
       if (r.msrp && !g.f.msrp) g.f.msrp = Math.round(r.msrp);
-      if (r.suggestedPrice || r.rangeLow) g.f.priceResearch = priceResearchFrom(r);
+      if (r.suggestedPrice || r.rangeLow) g.f.priceResearch = priceResearchFrom(r,undefined,g.f);
       // Dimensions and other specs found while researching — added where the photo reading didn't have them
       const specs = { ...(g.f.specs || {}) }, have = new Set(Object.keys(specs).map(k => k.toLowerCase()));
       (r.specs || []).forEach(x => { if (x.label && x.value && !have.has(x.label.toLowerCase())) { specs[x.label] = x.value; have.add(x.label.toLowerCase()); } });

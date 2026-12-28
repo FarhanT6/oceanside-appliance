@@ -13,6 +13,8 @@ function getStore(key) {
   catch { return []; }
 }
 function setStore(key, val) {
+  // Private pricing stays in memory, never in same-origin localStorage.
+  if (key === 'inventory') val = val.map(OAPricing.cachedRecord);
   localStorage.setItem('oa_' + key, JSON.stringify(val));
 }
 
@@ -46,7 +48,7 @@ function searchValue(id) { return (document.getElementById(id)?.value || '').tri
 
 // Keep the storefront's cached copy in sync when this browser also browses the shop
 function syncStorefront() {
-  localStorage.setItem('oa_products_cache', JSON.stringify({ at: Date.now(), products: getInventory().filter(p => !p.draft) }));
+  localStorage.setItem('oa_products_cache', JSON.stringify({ at: Date.now(), products: getInventory().filter(p => !p.draft).map(OAPricing.projectPublic) }));
 }
 
 function getInventory() {
@@ -72,6 +74,7 @@ const COLLECTION_ID = { inventory: 'id', sales: 'orderId', repairs: 'ticketId', 
 let sheetsState = 'idle'; // idle | ok | error | nokey
 
 async function apiPost(type, payload = {}) {
+  if (document.getElementById('adminLoginScreen')?.style.display !== 'none') throw new Error('Sign in to the staff portal first.');
   if (!SHEETS_URL) throw new Error('No Sheets URL configured');
   const res = await fetch(SHEETS_URL, {
     method: 'POST',
@@ -130,6 +133,7 @@ async function deleteRemote(collection, ids) {
 // Pull everything from Sheets and replace the local copy
 let pulling = false, pullAgain = false;
 async function pullFromSheets({ silent = false, force = false } = {}) {
+  if (document.getElementById('adminLoginScreen')?.style.display !== 'none') return;
   if (pulling) { if (force) pullAgain = true; return; }
   pulling = true;
   const seqAtStart = writeSeq;
@@ -153,6 +157,7 @@ async function pullFromSheets({ silent = false, force = false } = {}) {
       localStorage.setItem('oa_migrated_v2', new Date().toISOString());
     }
 
+    OAPricing.hydrate(data.inventory || []);
     for (const [collection, storeKey] of Object.entries(COLLECTION_STORE)) {
       setStore(storeKey, data[collection] || []);
     }
@@ -629,7 +634,7 @@ function renderInventory() {
       </td>
       <td class="c-cond"><span class="cond-tag ${(p.condition || '').startsWith('New') ? 'new' : ''}">${esc(p.condition || '—')}</span></td>
       <td class="c-loc">${esc(p.storageLocation) || '<span class="muted">—</span>'}</td>
-      <td class="c-price" data-label="Price $"><input type="number" inputmode="decimal" id="price_${id}" value="${esc(p.price)}" data-orig="${esc(p.price)}" min="0" class="mini-input inv-edit" style="width:84px" aria-label="Price for ${esc(p.name)}" />${priceJob ? '<div class="inv-range busy">Researching…</div>' : p.priceResearch && p.priceResearch.low ? `<div class="inv-range" title="Suggested $${p.priceResearch.suggested} · MSRP $${p.priceResearch.msrp || '—'} · researched ${esc(new Date(p.priceResearch.at).toLocaleDateString())}">$${p.priceResearch.low}–${p.priceResearch.high}</div>` : p.priceResearchNote ? `<div class="inv-range none" title="${esc(p.priceResearchNote)}">No price data</div>` : ''}</td>
+      <td class="c-price" data-label="Price $"><input type="number" inputmode="decimal" id="price_${id}" value="${esc(p.price)}" data-orig="${esc(p.price)}" min="0" class="mini-input inv-edit" style="width:84px" aria-label="Price for ${esc(p.name)}" />${priceJob ? '<div class="inv-range busy">Researching…</div>' : p.priceResearch && p.priceResearch.low ? `<div class="inv-range" title="Suggested $${p.priceResearch.suggested} · MSRP $${p.priceResearch.msrp || '—'} · researched ${esc(new Date(p.priceResearch.at).toLocaleDateString())}">$${p.priceResearch.low}–${p.priceResearch.high}</div>` : p.priceResearchNote ? `<div class="inv-range none" title="${esc(p.priceResearchNote)}">No price data</div>` : ''}${pricingInline(p)}</td>
       <td class="c-stock" data-label="Stock">
         <div class="stepper">
           <button onclick="adjustStock('${id}',-1)" aria-label="Less">${ic('minus')}</button>
@@ -1059,6 +1064,12 @@ function showAdminToast(msg) {
 
 // ─── INIT ───
 document.addEventListener('DOMContentLoaded', () => {
+  // Scrub older full-record caches without replacing fresh public catalog data.
+  try {
+    const cached = JSON.parse(localStorage.getItem('oa_products_cache') || 'null');
+    if (cached && Array.isArray(cached.products)) localStorage.setItem('oa_products_cache', JSON.stringify({at:cached.at,products:cached.products.filter(p=>p&&!p.draft).map(OAPricing.projectPublic)}));
+    setStore('inventory',getStore('inventory'));
+  } catch {}
   renderDashboard();
 
   // Sidebar navigation
@@ -1075,11 +1086,9 @@ document.addEventListener('DOMContentLoaded', () => {
   const route = location.hash.slice(1).split('/');
   if (route[0] === 'listings') { if (MARKET[route[1]]) lqFilter.platform = route[1]; if (['review', 'topost', 'posted', 'takedown'].includes(route[2])) lqFilter.tab = route[2]; showTab('listings'); }
 
-  if (!getAdminKey()) {
-    setSheetsState('nokey');
-    openSheetsModal();
-  } else {
-    pullFromSheets({ silent: true });
+  if (document.getElementById('adminLoginScreen')?.style.display === 'none') {
+    if (!getAdminKey()) { setSheetsState('nokey'); openSheetsModal(); }
+    else pullFromSheets({ silent: true });
   }
 
   // Stay up to date while the panel is open (unsaved inventory edits are never overwritten —

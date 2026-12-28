@@ -9,6 +9,11 @@ let productsState = 'loading'; // loading | ready | error
 const PRODUCTS_CACHE_KEY = 'oa_products_cache';
 const PRODUCTS_CACHE_MAX_AGE = 24 * 60 * 60 * 1000;
 
+// Only public fields are allowed into the storefront cache or product objects,
+// including cache entries written by older versions of the staff panel.
+const CATALOG_FIELDS = ['id','name','brand','category','condition','model','price','msrp','refPrice','stock','imageUrl','stockPhotos','desc','specs','badge','badgeText','oldPrice'];
+function catalogProduct(p) { return Object.fromEntries(CATALOG_FIELDS.filter(k=>p[k]!==undefined).map(k=>[k,p[k]])); }
+
 let currentFilters = { type: '', brand: '', price: '', sort: 'default', condition: '', q: '' };
 
 function getProduct(id) { return PRODUCTS.find(p => p.id === id); }
@@ -16,7 +21,7 @@ function isNew(p) { return String(p.condition || '').toLowerCase().startsWith('n
 
 function normalizeProduct(p) {
   return {
-    ...p,
+    ...catalogProduct(p),
     id: String(p.id || ''),
     name: String(p.name || 'Appliance'),
     brand: String(p.brand || ''),
@@ -62,7 +67,11 @@ function shareProduct(id) {
 function readCache() {
   try {
     const c = JSON.parse(localStorage.getItem(PRODUCTS_CACHE_KEY) || 'null');
-    if (c && Array.isArray(c.products) && Date.now() - c.at < PRODUCTS_CACHE_MAX_AGE) return c.products;
+    if (c && Array.isArray(c.products)) {
+      const products=c.products.filter(p=>p && !p.draft).map(catalogProduct);
+      localStorage.setItem(PRODUCTS_CACHE_KEY,JSON.stringify({at:c.at,products}));
+      return Date.now() - c.at < PRODUCTS_CACHE_MAX_AGE ? products : null;
+    }
   } catch {}
   return null;
 }
@@ -75,7 +84,7 @@ async function loadProducts() {
   try {
     const data = await apiGet('products');
     if (!data || !Array.isArray(data.products)) throw new Error('Unexpected response');
-    try { localStorage.setItem(PRODUCTS_CACHE_KEY, JSON.stringify({ at: Date.now(), products: data.products })); } catch {}
+    try { localStorage.setItem(PRODUCTS_CACHE_KEY, JSON.stringify({ at: Date.now(), products: data.products.filter(p=>p&&!p.draft).map(catalogProduct) })); } catch {}
     setProducts(data.products, 'ready');
   } catch (err) {
     console.warn('Could not load inventory from Google Sheets', err);

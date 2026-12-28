@@ -15,7 +15,7 @@
   <meta name="theme-color" content="#faf9f6" />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=Jost:wght@400;500;600&display=swap" />
   <link rel="stylesheet" href="base.css?v=35" />
-  <link rel="stylesheet" href="admin.css?v=36" />
+  <link rel="stylesheet" href="admin.css?v=38" />
   <link rel="icon" type="image/svg+xml" href="../img/favicon.svg" />
 </head>
 <body class="admin-body">
@@ -52,6 +52,7 @@
       sessionStorage.setItem('oa_admin_auth', 'true');
       try { if (document.getElementById('adminRemember').checked) localStorage.setItem('oa_admin_remember', 'true'); } catch {}
       document.getElementById('adminLoginScreen').style.display = 'none';
+      if (typeof getAdminKey === 'function') { if (getAdminKey()) pullFromSheets(); else openSheetsModal(); }
     } else {
       error.style.display = 'block';
       document.getElementById('adminPasswordInput').value = '';
@@ -62,9 +63,10 @@
   }
 
   function signOutStaff() {
-    if (!confirm('Sign out of the staff panel on this device?')) return;
+    if (!confirm('Sign out and remove the staff key from this device? You will need the key to reconnect.')) return;
     sessionStorage.removeItem('oa_admin_auth');
-    try { localStorage.removeItem('oa_admin_remember'); } catch {}
+    try { localStorage.removeItem('oa_admin_remember'); localStorage.removeItem('oa_admin_key'); } catch {}
+    if (typeof OAPricing !== 'undefined') OAPricing.clear();
     location.reload();
   }
 
@@ -370,6 +372,7 @@
             <div class="inv-summary" id="invSummary"></div>
           </div>
           <div class="inv-top-actions">
+            <button class="card-btn" onclick="openPricingOverview()"><svg class="ic"><use href="../img/icons.svg#i-dollar"/></svg> Pricing</button>
             <button class="card-btn ai" onclick="openBulkImport()"><svg class="ic"><use href="../img/icons.svg#i-camera"/></svg> Bulk add</button>
             <button class="card-btn primary" onclick="openProductEditor()"><svg class="ic"><use href="../img/icons.svg#i-plus"/></svg> Add product</button>
             <div class="inv-more">
@@ -443,9 +446,11 @@
 
 <script src="../js/logo.js?v=3"></script>
 <script src="verification.js?v=37"></script>
-<script src="admin.js?v=36"></script>
-<script src="admin-tools.js?v=37"></script>
-<script src="bulk-import.js?v=35"></script>
+<script src="pricing.js?v=1"></script>
+  <script src="pricing-ui.js?v=1"></script>
+  <script src="admin.js?v=38"></script>
+<script src="admin-tools.js?v=38"></script>
+<script src="bulk-import.js?v=38"></script>
 
   <!-- ── INVOICE MODAL ── -->
   <div id="invoiceOverlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9999;align-items:center;justify-content:center;overflow-y:auto">

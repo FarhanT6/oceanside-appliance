@@ -89,6 +89,16 @@ Use a separate test spreadsheet and script deployment for changes that write dat
 
 ---
 
+## Staff pricing model
+
+In **Inventory → Pricing**, staff can see the in-stock portfolio's recommended public asking price, target sale price, market/profit floor, and evidence match. Open any item to edit the condition, acquisition cost, preparation cost, minimum profit, selling fee rate, or market anchors. The calculator recomputes immediately. Click **Use recommended listing price** and save to change the actual public asking price; target/floor/cost data are never included in the storefront, feed, listing text, or public cache.
+
+The model blends current retail, comparable asks and prior estimates using condition, demand and evidence-match adjustments. It allocates a negotiation cushion and quick-sale discount by demand. A cost floor greater than the market target is explicitly flagged rather than inflating the market estimate or automatically publishing a loss-making recommendation. Missing acquisition cost is distinct from a zero cost. Missing or changed model identity requires new evidence; for-parts units have no automatic market recommendation. Newly imported products can use linked research as provisional anchors and staff can update those anchors manually.
+
+Private pricing inputs are stored as `pricingModel` in the Inventory record JSON, retrieved only through the authenticated staff API, and held in browser memory. The Sheets database must remain **Restricted** in Drive sharing; do not enable public link sharing. Never put live research, cost or floor data into this public repository. The staff cache and storefront cache explicitly omit the private record. The backend's existing public product field allowlist, feed and chat projections remain unchanged.
+
+Run `node --test tests/pricing.test.js` to validate calculator behavior and privacy projections.
+
 ## Google Sheets setup (one time, ~5 minutes)
 
 1. Open the spreadsheet → **Extensions → Apps Script**.
