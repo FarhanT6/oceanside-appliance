@@ -1,14 +1,33 @@
-# Oceanside Appliance — Full-Stack Business Website
+# Oceanside Appliance · Storefront and operations
 
-A fully functional e-commerce and business management platform built for a real locally-owned appliance store in Oceanside, CA (est. 1996). Built entirely from scratch with no frameworks — vanilla HTML, CSS, and JavaScript.
+[Visit the storefront](https://farhant6.github.io/oceanside-appliance/)
 
-**Live site:** https://farhant6.github.io/oceanside-appliance
+A used washer can appear in several listings, but there is only one unit on the floor. I built this storefront and staff dashboard for my family’s appliance store to keep availability, reservations and repair requests in one place.
 
----
+**JavaScript · HTML · CSS · Google Apps Script · Google Sheets**
 
-## What This Project Does
+## What happens when two customers want the same unit?
 
-This is a production website for an active business. It handles the full customer journey and gives the owner a private admin panel to manage everything — no third-party CMS, no WordPress, no boilerplate.
+- **Concurrent requests.** The backend checks availability while holding a lock so competing requests cannot both reserve the same stock.
+- **Checkout retries.** The order handler checks the client reference before creating a sale. If the request was already processed, it returns the existing order.
+- **Staff follow-up.** Staff can track reservations and service requests alongside the inventory they manage.
+
+## Code tour
+
+Start with the [storefront](index.html), follow a request through the [browser client](js/core.js), then look for `placeOrder` and `withLock` in the [Apps Script backend](google-apps-script.js).
+
+## Local preview\n\nNo build step. Serve the folder with any static server (opening the file directly works too, but a server matches GitHub Pages):
+
+```bash
+git clone https://github.com/FarhanT6/oceanside-appliance.git
+cd oceanside-appliance
+python3 -m http.server 8000   # then open http://localhost:8000
+```
+
+Use a separate test spreadsheet and script deployment for changes that write data. The public storefront serves an operating business.
+
+<details>
+<summary>Store workflows, configuration and implementation guide</summary>
 
 **Customer-facing:**
 - Browse live inventory with category chips, search, and filters for brand, price and condition (New / Used)
@@ -189,20 +208,4 @@ oceanside-appliance/
 
 ---
 
-## Running Locally
-
-No build step. Serve the folder with any static server (opening the file directly works too, but a server matches GitHub Pages):
-
-```bash
-git clone https://github.com/FarhanT6/oceanside-appliance.git
-cd oceanside-appliance
-python3 -m http.server 8000   # then open http://localhost:8000
-```
-
-The staff panel is at `/staff-9k2x/`. The Sheets URL lives in `js/core.js` (`SHEETS_WEBHOOK_URL`) and in the staff panel's settings.
-
----
-
-## About
-
-Built for Oceanside Appliance, a real business at 1016 S Tremont St, Oceanside CA — serving San Diego since 1996. This is a live production project, not a demo.
+</details>
