@@ -1,33 +1,14 @@
-# Oceanside Appliance · Storefront and operations
+# Oceanside Appliance — Full-Stack Business Website
 
-[Visit the storefront](https://farhant6.github.io/oceanside-appliance/)
+A fully functional e-commerce and business management platform built for a real locally-owned appliance store in Oceanside, CA (est. 1996). Built entirely from scratch with no frameworks — vanilla HTML, CSS, and JavaScript.
 
-A used washer can appear in several listings, but there is only one unit on the floor. I built this storefront and staff dashboard for my family’s appliance store to keep availability, reservations and repair requests in one place.
+**Live site:** https://farhant6.github.io/oceanside-appliance
 
-**JavaScript · HTML · CSS · Google Apps Script · Google Sheets**
+---
 
-## What happens when two customers want the same unit?
+## What This Project Does
 
-- **Concurrent requests.** The backend checks availability while holding a lock so competing requests cannot both reserve the same stock.
-- **Checkout retries.** The order handler checks the client reference before creating a sale. If the request was already processed, it returns the existing order.
-- **Staff follow-up.** Staff can track reservations and service requests alongside the inventory they manage.
-
-## Code tour
-
-Start with the [storefront](index.html), follow a request through the [browser client](js/core.js), then look for `placeOrder` and `withLock` in the [Apps Script backend](google-apps-script.js).
-
-## Local preview\n\nNo build step. Serve the folder with any static server (opening the file directly works too, but a server matches GitHub Pages):
-
-```bash
-git clone https://github.com/FarhanT6/oceanside-appliance.git
-cd oceanside-appliance
-python3 -m http.server 8000   # then open http://localhost:8000
-```
-
-Use a separate test spreadsheet and script deployment for changes that write data. The public storefront serves an operating business.
-
-<details>
-<summary>Store workflows, configuration and implementation guide</summary>
+This is a production website for an active business. It handles the full customer journey and gives the owner a private admin panel to manage everything — no third-party CMS, no WordPress, no boilerplate.
 
 **Customer-facing:**
 - Browse live inventory with category chips, search, and filters for brand, price and condition (New / Used)
@@ -132,7 +113,7 @@ The AI runs inside Apps Script, so the API key never appears in the website code
 - **Update details & price from this model #** (product editor): when the photo was misread, type the correct model number and tap this. It looks that exact model up online, replaces the name, brand, type, description and specs (highlighted, nothing saved until you tap Save), and runs a fresh price research.
 - **Dimensions & specs**: every price research (automatic after bulk add, or the button in the editor) also collects the exact dimensions (W × H × D, cutout size for built-ins), capacity, fuel/power, installation type, color and weight. They're added to the item's specs where it doesn't have them yet — specs you typed are never changed — and show on the website's product page.
 - **Fill in specs & dimensions** (Inventory → •••): looks up each in-stock item's model number online once, adds the specs it's missing (dimensions, color, capacity, features…), removes stockroom-only specs (packaging, box labels, dates), and rewrites a description only if it talks about the photos instead of the product.
-- **Listings** (staff sidebar): a queue for Facebook Marketplace, OfferUp, Craigslist, eBay and any other site (Nextdoor etc. — the site name comes from the link). Each item shows the exact title, price, category, condition, location, description and photos for that site, and records the link once it's posted. **Copy instructions for Claude** gives Claude in Chrome (on your computer, signed in to those sites) step-by-step instructions: it fills in each post and stops before Publish for you to check. (The sites don't allow fully automated posting, so you always tap Publish.)
+- **Listings** (staff sidebar): a queue for Facebook Marketplace, OfferUp, Craigslist, eBay and any other site (Nextdoor etc. — the site name comes from the link). A verified item automatically moves to the To post queue for each platform where it is not already recorded. The draft uses the **recommended listing price**, not the website asking price, and a separate buyer-facing description from verified model/specs/condition plus optional public notes. It includes actual-unit photos only. Copy the draft or use the browser posting helper; the portal does not have a direct publishing API for OfferUp or Craigslist. Existing listings stay recorded so you can update them instead of creating duplicates.
 - **Taking sold items down**: once an item sells out, every post that's still up shows under **Take down**, on Today, in the sidebar count and in the morning email. **Copy take-down steps for Claude** covers every sold item on every site in one go: Claude shows the list, waits for your OK, marks each post sold (or deletes/ends it) and checks it off in the staff panel.
 - **Automatic link check** (hourly, after `setupAutomations`; also **••• → Check if posts are still up**): opens the public OfferUp, Craigslist, eBay and other-site posts. A sold item's post that's already gone is checked off automatically; an in-stock item's post that went down (e.g. an expired Craigslist post) goes back to **To post** with a note, and the morning email lists it. Facebook posts need a login, so they can't be checked this way, and a site that blocks the check is left as it is.
 - **Google & Facebook product feed** (Listings or Inventory → •••): an hourly-updated feed of in-stock items in its own public spreadsheet (product info only) plus a feed link, for Google Merchant Center free listings and the Meta catalog for your Facebook Page / Instagram. Created by `setupAutomations`; setup steps are in the window.
@@ -140,7 +121,7 @@ The AI runs inside Apps Script, so the API key never appears in the website code
 - **Staff panel as a phone app**: open the staff panel in Safari → Share → **Add to Home Screen**. It opens full screen with its own icon and stays signed in (Settings, top right → Sign out).
 - **Move photos to another item** (product editor → the → button on an inventory photo): pick one or more photos and the item they belong to, or split them off into a new draft. Both items are saved straight away; website images move with their photo.
 - **Repair diagnosis**: likely causes, parts to bring, questions to ask, an urgency level (with a safety warning when needed) and a ready-to-send text message. New requests are diagnosed automatically and emailed to you; you can also run it from any repair.
-- **Polish with AI** (marketplace listing): rewrites the listing using only the product's facts.
+- **Marketplace draft verification** (product editor): preview the title, recommended ask and description that will be carried to the listing queues. Verify all six checks, then save. A changed recommendation or product facts require re-review; no recommendation is exported for missing/stale evidence or a cost conflict. Private notes, acquisition cost, minimum and target never populate the buyer-facing text. Enter verified defects or included accessories in the separate public marketplace notes field.
 - **Pricing research agent** (product editor → "Research the price online"): searches the web for this model's new retail price and used/sold prices, then suggests an asking price with a range, confidence level and the links it used. One click fills in the price or MSRP. About 10–30¢ per lookup.
 - **Bulk add from photos** (Inventory → "Bulk add from photos"): pick a whole batch of photos at once. They're sorted by when they were taken, Claude groups consecutive photos by appliance and spots the ones showing a model sticker or box label, then reads each appliance's details from those full-size label photos. Review the groups (move a photo, split, merge, remove), add prices or run the pricing agent, and save — items without a price are saved as **drafts** (hidden from the website until published). About 3–5¢ per 24 photos to group plus 5–10¢ per appliance to read details.
 - **Website images from the web** (product editor → "Find product images online", plus automatic): your own photos are kept as staff-only *inventory photos*; customers see clean product images of the same model. Claude searches for the model's product pages (manufacturer site first, then major retailers), the images on those pages are compared with your photo of the unit (same model? same color? clean product shot?), and the chosen ones are copied into your Drive folder. Products without website images get them automatically every 15 minutes (tagged "Check images" until you review). The website marks these with a "Stock photo" label, and for used items notes that the actual unit may differ. About 10–25¢ per product. *Product images are the manufacturer's or retailer's copyright — manufacturer images are generally the safer choice for dealers; retailer photos carry more risk.*
@@ -218,4 +199,20 @@ oceanside-appliance/
 
 ---
 
-</details>
+## Running Locally
+
+No build step. Serve the folder with any static server (opening the file directly works too, but a server matches GitHub Pages):
+
+```bash
+git clone https://github.com/FarhanT6/oceanside-appliance.git
+cd oceanside-appliance
+python3 -m http.server 8000   # then open http://localhost:8000
+```
+
+The staff panel is at `/staff-9k2x/`. The Sheets URL lives in `js/core.js` (`SHEETS_WEBHOOK_URL`) and in the staff panel's settings.
+
+---
+
+## About
+
+Built for Oceanside Appliance, a real business at 1016 S Tremont St, Oceanside CA — serving San Diego since 1996. This is a live production project, not a demo.

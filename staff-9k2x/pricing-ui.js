@@ -13,6 +13,17 @@ function pricingStateText(calc,model) {
   return 'Minimum incorporates your acquisition, preparation, fees and minimum profit.';
 }
 function pricingAllowed(){return document.getElementById('adminLoginScreen')?.style.display==='none'&&sheetsState==='ok'&&!!getAdminKey();}
+// The only marketplace price is the verified calculator's recommended ask.
+// A missing/stale model or cost conflict blocks preparation, never falls back to
+// the website asking price, a $1 placeholder or the private negotiation floor.
+function marketplaceDraft(p, opts={}, overrideModel) {
+  const model=pricingAllowed() ? (overrideModel===undefined ? (p.pricingModel || OAPricing.modelFor(p)) : overrideModel) : null;
+  return OAMarketplace.plan(p,model?OAPricing.compute(p,model):null,opts);
+}
+function marketplaceStatus(draft) {
+  if(draft.status==='private-notes')return 'Remove confidential information from buyer-facing notes.';
+  return ({locked:'Connect Google Sheets and refresh.',stale:'Model changed; confirm fresh price evidence.',condition:'For-parts item needs individual valuation.',insufficient:'Research or enter market evidence.', 'cost-conflict':'Cost floor exceeds target; resolve the pricing conflict.'})[draft.status] || 'Recommended listing price will be used on the marketplaces.';
+}
 function pricingInline(p) {
   if (!pricingAllowed()) return '';
   const model=OAPricing.modelFor(p), c=model?OAPricing.compute(p,model):null;
@@ -44,7 +55,7 @@ function bindPricingEditor(m,p,getResearch) {
       field('Minimum profit ($)','pm-profit',c.profit,'number','min="0" step=".01"')+
       field('Selling fees (%)','pm-fee',c.fee*100,'number','min="0" max="99" step=".01"')+
       '</div><div class="pricing-note" id="pm-breakdown"></div>'+
-      '<button type="button" class="card-btn primary" id="pm-apply">Use recommended listing price</button> <span class="hint">Only this fills the public price; save to publish.</span>'+
+      '<button type="button" class="card-btn primary" id="pm-apply">Use recommended listing price</button> <span class="hint">The marketplace draft uses the recommendation automatically after verification. This button also fills the website asking price.</span>'+
       '<details class="pricing-evidence"><summary>Market evidence &amp; assumptions</summary><p class="hint">'+esc([e.match,e.at?e.at.slice(0,10):'',e.origin].filter(Boolean).join(' · '))+'</p>'+
       '<div class="pricing-fields">'+
       field('Current retail anchor ($)','pm-retail',e.retail||'','number','min="0" step=".01" placeholder="No verified price"')+
@@ -92,6 +103,7 @@ function bindPricingEditor(m,p,getResearch) {
     status.classList.toggle('warning',!valid()||['stale','condition','insufficient','cost-conflict'].includes(calc.status));
     get('pm-breakdown').textContent='Market floor '+pricingMoney(calc.marketFloor)+' · Cost floor '+pricingMoney(calc.costFloor);
     get('pm-apply').disabled=!valid()||!calc.listing||!['ok','cost-missing'].includes(calc.status);
+    panel.dispatchEvent(new CustomEvent('marketplace-pricing-change',{bubbles:true}));
   }
   panel.addEventListener('input',e=>{
     if(!e.target.id?.startsWith('pm-'))return;
@@ -128,6 +140,7 @@ function bindPricingEditor(m,p,getResearch) {
   return {
     // Existing private data is never overwritten while locked. A condition-only
     // edit recalculates from the same immutable anchors, and doesn't need a new record.
+    previewModel(){return pricingAllowed()&&model&&get('pm-acq')&&valid()?read():null;},
     async prepare(product) {
       if(!pricingAllowed()||!model||!get('pm-acq'))return null;
       if(!valid())throw new Error('Check invalid pricing model inputs.');
@@ -148,7 +161,7 @@ function bindPricingEditor(m,p,getResearch) {
 function openPricingOverview(){
   if(!pricingAllowed())return showAdminToast('Connect Google Sheets and refresh to unlock private pricing.');
   const m=openAdminModal({title:'Inventory pricing',size:'wide',body:
-    '<div class="pricing-overview"><div class="pricing-overview-top"><p class="hint">Staff only. Public asking prices stay unchanged unless you explicitly apply a recommendation.</p><button class="card-btn" type="button" id="pmImport">Import research</button></div><input type="search" id="pmSearch" class="pricing-search" placeholder="Search by product or model" aria-label="Search pricing"><div id="pmTotals" class="pricing-results"></div><div class="pricing-table-wrap"><table class="admin-table pricing-table"><thead><tr><th>Product</th><th>Condition</th><th>Public ask</th><th>Listing</th><th>Target</th><th>Lowest</th><th>Cost</th><th>Evidence</th></tr></thead><tbody id="pmRows"></tbody></table></div></div>'});
+    '<div class="pricing-overview"><div class="pricing-overview-top"><p class="hint">Staff only. Marketplace drafts use the verified recommendation. Website asking prices stay unchanged unless you explicitly apply one.</p><button class="card-btn" type="button" id="pmImport">Import research</button></div><input type="search" id="pmSearch" class="pricing-search" placeholder="Search by product or model" aria-label="Search pricing"><div id="pmTotals" class="pricing-results"></div><div class="pricing-table-wrap"><table class="admin-table pricing-table"><thead><tr><th>Product</th><th>Condition</th><th>Public ask</th><th>Listing</th><th>Target</th><th>Lowest</th><th>Cost</th><th>Evidence</th></tr></thead><tbody id="pmRows"></tbody></table></div></div>'});
   function render(){
     const q=m.$('#pmSearch').value.trim().toLowerCase();
     const rows=getInventory().filter(p=>Number(p.stock)>0);

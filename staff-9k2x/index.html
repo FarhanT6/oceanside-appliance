@@ -15,7 +15,7 @@
   <meta name="theme-color" content="#faf9f6" />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=Jost:wght@400;500;600&display=swap" />
   <link rel="stylesheet" href="base.css?v=35" />
-  <link rel="stylesheet" href="admin.css?v=38" />
+  <link rel="stylesheet" href="admin.css?v=39" />
   <link rel="icon" type="image/svg+xml" href="../img/favicon.svg" />
 </head>
 <body class="admin-body">
@@ -299,7 +299,7 @@
         <div class="lq-platforms" id="lqPlatforms" role="tablist" aria-label="Site"></div>
         <div class="inv-tabs" id="lqTabs" role="tablist" aria-label="Show"></div>
         <div class="lq-opts">
-          <label class="check-line"><input type="checkbox" id="lqBiz" onchange="setListingPref('business', this.checked)" /> Include business name, address &amp; website link</label>
+          <span class="hint">Verified drafts use the recommended listing price; publishing happens on the marketplace.</span>
           <label class="check-line"><input type="checkbox" id="lqAsIs" onchange="setListingPref('asIs', this.checked)" /> Add “Sold as-is”</label>
         </div>
         <div id="lqList"></div>
@@ -445,11 +445,12 @@
 </div>
 
 <script src="../js/logo.js?v=3"></script>
-<script src="verification.js?v=37"></script>
+<script src="marketplace.js?v=1"></script>
+<script src="verification.js?v=38"></script>
 <script src="pricing.js?v=1"></script>
-  <script src="pricing-ui.js?v=1"></script>
+  <script src="pricing-ui.js?v=2"></script>
   <script src="admin.js?v=38"></script>
-<script src="admin-tools.js?v=38"></script>
+<script src="admin-tools.js?v=39"></script>
 <script src="bulk-import.js?v=38"></script>
 
   <!-- ── INVOICE MODAL ── -->
