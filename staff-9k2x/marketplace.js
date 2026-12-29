@@ -12,7 +12,7 @@ const OAMarketplace = (() => {
   // Only recognizable customer-facing technical fields. Explicitly exclude
   // labels, dates, pricing, condition, internal notes, stock/store info and costs.
   const publicSpec = /^(?:capacity|(?:total|refrigerator|freezer|oven|washer|dryer|microwave) capacity|size|width|height|depth|dimensions|cutout dimensions|finish|color|colour|fuel(?: type)?|power(?: source)?|voltage|amperage|wattage|installation(?: type)?|mount(?:ing)? type|configuration|type|door(?: style| type)?|burners?|(?:number of|no\.? of) (?:burners|elements|racks|cycles|settings)|elements?|cycles?|wash cycles|dry cycles|features?|special features|controls?|control type|self.clean(?:ing)?|convection|air fry|steam|ice maker|dispenser|handle(?: style)?|material|vent(?:ing| type)?|cfm|noise level|energy star|energy rating|connectivity|smart features|included accessories)$/i;
-  const unsafeFact = /\b(?:unknown|unconfirmed|not confirmed|not verified|unverified|not provided|not specified|to verify|to confirm|likely|possibly|probably|assumed|inferred|appears|may be|per prefix|based on (?:the )?(?:photo|label|prefix))\b/i;
+  const unsafeFact = /\b(?:unknown|unconfirmed|not confirmed|not verified|unverified|not provided|not specified|to verify|to confirm|likely|possibly|probably|assumed|inferred|appears|may be|per (?:[a-z0-9-]+ )?prefix|based on (?:the )?(?:photo|label|prefix))\b/i;
   const unsafePrivate = /\b(?:acquisition cost|cost floor|lowest acceptable|lowest accept|minimum profit|target sale|target price|negotiation floor|internal notes|wholesale cost|staff only)\b/i;
   function specs(p) {
     const entries=Object.entries(p.specs && typeof p.specs==='object'?p.specs:{});

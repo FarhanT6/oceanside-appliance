@@ -11,7 +11,7 @@ const p={id:'MOCK-1',name:'Whirlpool Example Electric Dryer (New in Box)',brand:
   model:'MOCK-42',category:'dryer',condition:'New (Open Box)',price:1,stock:1,storageLocation:'private aisle',
   desc:'Old website copy should never show up.',qaInspectionNotes:'Private inspection record. Do not publish.',
   imageUrl:'https://example.com/actual.jpg',internalPhotos:'https://example.com/actual.jpg',
-  specs:{Capacity:'7.4 cu ft',Finish:'Chrome shadow',Fuel:'Electric',Serial:'PRIVATE-SERIAL',Cost:'$75',Features:'Likely steam',Label:'label date'},
+  specs:{Capacity:'7.4 cu ft',Finish:'Chrome shadow',Fuel:'Electric',Serial:'PRIVATE-SERIAL',Cost:'$75',Features:'Likely steam',Voltage:'240V (per MOCK prefix)',Label:'label date'},
   marketplaceNotes:'Box opened for inspection; small mark on side.'};
 const model=P.normalizedModel({evidence:{retail:1000,comparable:700,compCondition:'Open box',weights:[.65,.35,0],demand:'High',match:'Exact'},costs:{acquisition:110}},p);
 const full={...p,pricingModel:model};
@@ -23,7 +23,7 @@ test('draft uses recommendation, not public price, and separate customer-facing 
   assert(d.ready);assert(d.body.includes('Price: $'+c.listing.toLocaleString('en-US')));
   assert(d.body.includes('Capacity: 7.4 cu ft'));assert(d.body.includes('Box opened for inspection'));assert(d.title.includes('MOCK-42'));
   assert(d.body.includes('Condition: New – Open Box'));assert(!d.title.includes('New in Box'));
-  for(const v of ['Old website copy','Private inspection','private aisle','PRIVATE-SERIAL','$75','Likely steam','Acquisition','Target','Lowest','Oceanside Appliance'])assert(!d.body.includes(v),v);
+  for(const v of ['Old website copy','Private inspection','private aisle','PRIVATE-SERIAL','$75','Likely steam','per MOCK prefix','Acquisition','Target','Lowest','Oceanside Appliance'])assert(!d.body.includes(v),v);
   assert.notEqual(d.price,p.price);assert(!('target' in d));assert(!('lowest' in d));
 });
 test('verification checks exact recommended ask even when website ask is $1',()=>{
