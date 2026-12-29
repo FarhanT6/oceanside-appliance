@@ -820,3 +820,7 @@
   .pricing-fields { gap:8px }
   .pricing-overview-top { align-items:flex-start; flex-direction:column }
 }
+
+.marketplace-preview { display:grid; gap:.55rem; }
+.market-title { font-weight:600; overflow-wrap:anywhere; }
+.market-body { white-space:pre-wrap; overflow-wrap:anywhere; max-height:22rem; overflow:auto; margin:0; padding:.7rem; background:var(--bg,#f7f8fa); border:1px solid var(--border,#d9dce1); border-radius:8px; }
