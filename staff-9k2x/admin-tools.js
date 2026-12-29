@@ -303,12 +303,17 @@ function openProductEditor(id) {
   });
 
   const pricing = bindPricingEditor(m, p, () => research);
+  const qaTouched = new Set(), qaReviewed = new Map();
   const previewInput = () => {
     const value=id=>m.$(id).value.trim();
     const specs={};
     value('#pe-specs').split('\n').forEach(line=>{const i=line.indexOf(':');if(i>0&&line.slice(i+1).trim())specs[line.slice(0,i).trim()]=line.slice(i+1).trim();});
     return {...p,name:value('#pe-name'),brand:value('#pe-brand'),model:value('#pe-model'),category:value('#pe-category'),
-      condition:value('#pe-condition'),specs,marketplaceNotes:value('#pe-market-note')};
+      condition:value('#pe-condition'),specs,marketplaceNotes:value('#pe-market-note'),
+      desc:value('#pe-desc'),stock:Math.max(0,parseInt(value('#pe-stock'),10)),storageLocation:value('#pe-location'),
+      internalPhotos:photos.join(', '),imageUrl:web.join(', '),stockPhotos:web.length>0&&m.$('#pe-stocklabel').checked,
+      imagesAutoPicked:p.imagesAutoPicked&&!qaTouched.has('images'),qaInspectionNotes:value('#qa-inspection'),
+      pricingModel:pricing.previewModel(),priceResearch:research||null};
   };
   function refreshMarketplacePreview(){
     const draft=marketplaceDraft(previewInput(),{asIs:!!listingPrefs().asIs},pricing.previewModel());
@@ -324,8 +329,13 @@ function openProductEditor(id) {
   }
   m.addEventListener('marketplace-pricing-change',refreshMarketplacePreview);
   refreshMarketplacePreview();
-  const qaTouched = new Set();
-  m.$('.qa-panel:not(.marketplace-preview)').addEventListener('change', e => { if (e.target.dataset.qaCheck) qaTouched.add(e.target.dataset.qaCheck); });
+  m.$('.qa-panel:not(.marketplace-preview)').addEventListener('change', e => {
+    const key=e.target.dataset.qaCheck;
+    if(!key)return;
+    qaTouched.add(key);
+    if(e.target.checked)qaReviewed.set(key,qaSignature(previewInput(),key));
+    else qaReviewed.delete(key);
+  });
   const grid = m.$('#peGrid');
   const status = m.$('#peStatus');
   function renderPhotos() {
@@ -522,6 +532,8 @@ function openProductEditor(id) {
       if (s.conditionGuess && s.conditionGuess !== 'Unknown' && !existing) { m.$('#pe-condition').value = s.conditionGuess; m.$('#pe-condition').classList.add('ai-filled'); }
       put('#pe-desc', s.description);
       if (Array.isArray(s.specs) && s.specs.length) put('#pe-specs', s.specs.filter(x => x.label && x.value).map(x => `${x.label}: ${x.value}`).join('\n'));
+      m.$('#pe-model').dispatchEvent(new Event('change'));
+      refreshMarketplacePreview();
       note.hidden = false;
       note.innerHTML = `${ic('sparkles')}<span><strong>${filled.length ? 'Filled in the highlighted fields.' : 'Nothing new to fill — your fields were already set.'}</strong> Double-check before saving${s.checkBeforeSaving ? ': ' + esc(s.checkBeforeSaving) : '.'}</span>`;
     } catch (err) {
@@ -547,6 +559,8 @@ function openProductEditor(id) {
       set('#pe-name', s.name); set('#pe-brand', s.brand); set('#pe-desc', s.description);
       if (s.category) set('#pe-category', s.category);
       if (Array.isArray(s.specs) && s.specs.length) set('#pe-specs', s.specs.filter(x => x.label && x.value).map(x => `${x.label}: ${x.value}`).join('\n'));
+      m.$('#pe-model').dispatchEvent(new Event('change'));
+      refreshMarketplacePreview();
       note.hidden = false;
       note.innerHTML = `${ic('sparkles')}<span><strong>Updated the highlighted fields for model ${esc(model)}.</strong> Double-check before saving${s.checkBeforeSaving ? ': ' + esc(s.checkBeforeSaving) : '.'}</span>`;
       note.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -575,6 +589,7 @@ function openProductEditor(id) {
         research = priceResearchFrom(r, at, product);
         pricing.researchUpdated(research);
         const n = addMissingSpecsText(m.$('#pe-specs'), research.specs);
+        refreshMarketplacePreview();
         if (n) showAdminToast(`📐 Added ${n} spec${n > 1 ? 's' : ''} (dimensions etc.) — save to keep`);
         m.$('#peRange').innerHTML = priceRangeBox(research);
         if (existing && OAPricing.identity(existing) === OAPricing.identity(product)) { // only save research for the current stored identity
@@ -598,6 +613,7 @@ function openProductEditor(id) {
     const um = e.target.closest('[data-use-msrp]');
     if (e.target.closest('[data-use-specs]')) {
       const n = addMissingSpecsText(m.$('#pe-specs'), research?.specs);
+      refreshMarketplacePreview();
       showAdminToast(n ? `📐 Added ${n} spec${n > 1 ? 's' : ''} — save to keep` : 'Those specs are already in the list');
     }
     if (um) { m.$('#pe-msrp').value = Math.round(+um.dataset.useMsrp); m.$('#pe-msrp').classList.add('ai-filled'); showAdminToast('✅ MSRP filled in — save to keep it'); }
@@ -699,9 +715,10 @@ function openProductEditor(id) {
     // Sign the exact proposed record and new recommendation, not the old price
     // or old pricing model in memory. Do not mark failed checks as complete.
     const next = { ...p, ...fields, id: productId, imagesAutoPicked: p.imagesAutoPicked && !qaTouched.has('images') };
-    fields.verification = qaBuild(p, next, requested, qaTouched);
+    const matchingReviews=new Set([...qaTouched].filter(key=>!requested.has(key)||qaReviewed.get(key)===qaSignature(next,key)));
+    fields.verification = qaBuild(p, next, requested, matchingReviews);
     const failedChecks = [...requested].filter(key => !qaValid({ ...next, verification: fields.verification }, key));
-    if (failedChecks.length) { button.disabled=false; return showAdminToast('⚠️ Review or uncheck changed/incomplete checks: ' + failedChecks.join(', ')); }
+    if (failedChecks.length) { button.disabled=false; return showAdminToast('⚠️ Recheck the updated fields (uncheck then check) or leave them unverified: ' + failedChecks.join(', ')); }
     const inv = getStore('inventory');
     let send;
     if (existing) {
